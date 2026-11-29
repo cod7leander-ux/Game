@@ -1,0 +1,796 @@
+import {
+  BufferGeometry,
+  CanvasTexture,
+  DoubleSide,
+  Float32BufferAttribute,
+  Material,
+  Matrix4,
+  MeshStandardMaterial,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Texture,
+} from 'three';
+import { resolveAircraftAsset, type AircraftAsset } from '../assets/aircraftAssets';
+
+/**
+ * Procedural aircraft models.
+ *
+ * Geometry is authored in metres in a canonical frame — +Z forward, +Y up, and
+ * the origin under the belly — and scaled to the scene-unit length declared by
+ * the asset registry. Each airframe is built once at three detail levels and
+ * cached; every instance of it is drawn by the same InstancedMesh, so a
+ * hundred F-35s still cost a handful of draw calls.
+ *
+ * The whole module is presentation only. Nothing here is imported by gameplay,
+ * and when a GLB is authored the renderer can use `asset.modelUrl` instead of
+ * `buildMesh` without touching flight, radar, damage or saves.
+ */
+
+type V3 = [number, number, number];
+
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = (a: V3): V3 => {
+  const length = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / length, a[1] / length, a[2] / length];
+};
+const centroid = (points: V3[]): V3 => {
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  for (const point of points) {
+    x += point[0];
+    y += point[1];
+    z += point[2];
+  }
+  return [x / points.length, y / points.length, z / points.length];
+};
+
+/**
+ * Accumulates triangles into one geometry per material slot. Triangles are
+ * emitted flat-shaded (non indexed), which is exactly the faceted language of a
+ * stealth airframe, and each face is wound outward before it is stored.
+ */
+class Surface {
+  private readonly buckets: Array<{ positions: number[]; uvs: number[] }>;
+
+  constructor(materialCount: number) {
+    this.buckets = Array.from({ length: materialCount }, () => ({ positions: [], uvs: [] }));
+  }
+
+  tri(a: V3, b: V3, c: V3, outward: V3, uv: [number, number][], material: number): void {
+    const bucket = this.buckets[material];
+    const facing = cross(sub(b, a), sub(c, a));
+    const flip = dot(facing, outward) < 0;
+    // Reversing the winding means swapping the two leading corners, never
+    // repeating the anchor — `a, a, b` would collapse the face.
+    const second = flip ? c : b;
+    const third = flip ? b : c;
+    const uvFirst = flip ? uv[2] : uv[0];
+    const uvSecond = flip ? uv[1] : uv[1];
+    const uvThird = flip ? uv[0] : uv[2];
+    bucket.positions.push(
+      a[0], a[1], a[2],
+      second[0], second[1], second[2],
+      third[0], third[1], third[2],
+    );
+    bucket.uvs.push(uvFirst[0], uvFirst[1], uvSecond[0], uvSecond[1], uvThird[0], uvThird[1]);
+  }
+
+  /** Quad with per-corner texture coordinates, wound against `outward`. */
+  quad(
+    a: V3,
+    b: V3,
+    c: V3,
+    d: V3,
+    outward: V3,
+    uvs: [number, number][],
+    material: number,
+  ): void {
+    this.tri(a, b, c, outward, [uvs[0], uvs[1], uvs[2]], material);
+    this.tri(a, c, d, outward, [uvs[0], uvs[2], uvs[3]], material);
+  }
+
+  /**
+   * Lofts a closed ring path (points ordered around the section) along the
+   * sequence of rings. Faces are wound away from each ring's centroid.
+   */
+  loft(rings: V3[][], material: number, options: { capStart?: boolean; capEnd?: boolean; vScale?: number } = {}): void {
+    const vScale = options.vScale ?? 0.35;
+    for (let index = 0; index < rings.length - 1; index += 1) {
+      const ring = rings[index];
+      const next = rings[index + 1];
+      const axis = centroid(ring);
+      const count = ring.length;
+      for (let point = 0; point < count; point += 1) {
+        const p0 = ring[point];
+        const p1 = ring[(point + 1) % count];
+        const q1 = next[(point + 1) % count];
+        const q0 = next[point];
+        const outward = norm([
+          p0[0] + p1[0] - axis[0] - axis[0],
+          p0[1] + p1[1] - axis[1] - axis[1],
+          p0[2] + p1[2] - axis[2] - axis[2],
+        ]);
+        const u0 = point / count;
+        const u1 = (point + 1) / count;
+        const v0 = index * vScale;
+        const v1 = (index + 1) * vScale;
+        this.quad(
+          p0,
+          p1,
+          q1,
+          q0,
+          outward,
+          [
+            [u0 * 3, v0],
+            [u1 * 3, v0],
+            [u1 * 3, v1],
+            [u0 * 3, v1],
+          ],
+          material,
+        );
+      }
+    }
+    if (options.capStart) this.cap(rings[0], rings[1], material);
+    if (options.capEnd) this.cap(rings[rings.length - 1], rings[rings.length - 2], material);
+  }
+
+  private cap(ring: V3[], neighbour: V3[], material: number): void {
+    const centre = centroid(ring);
+    const other = centroid(neighbour);
+    const outward = norm(sub(centre, other));
+    for (let point = 0; point < ring.length; point += 1) {
+      const a = ring[point];
+      const b = ring[(point + 1) % ring.length];
+      this.tri(centre, a, b, outward, [[0.5, 0.5], [0.4, 0.4], [0.6, 0.4]], material);
+    }
+  }
+
+  /** Flat quad in the XZ plane, used for door lines and bay outlines. */
+  decal(
+    centre: V3,
+    width: number,
+    depth: number,
+    normal: V3,
+    material: number,
+    rotate = 0,
+  ): void {
+    const cos = Math.cos(rotate);
+    const sin = Math.sin(rotate);
+    const offset = 0.0015;
+    const base: V3 = [centre[0] + normal[0] * offset, centre[1] + normal[1] * offset, centre[2] + normal[2] * offset];
+    const corners: V3[] = [
+      [-width / 2, -depth / 2],
+      [width / 2, -depth / 2],
+      [width / 2, depth / 2],
+      [-width / 2, depth / 2],
+    ].map(([x, z]) => [
+      base[0] + x * cos - z * sin,
+      base[1],
+      base[2] + x * sin + z * cos,
+    ] as V3);
+    this.quad(corners[0], corners[1], corners[2], corners[3], normal, [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ], material);
+  }
+
+  build(): BufferGeometry {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const geometry = new BufferGeometry();
+    let start = 0;
+    this.buckets.forEach((bucket, material) => {
+      if (bucket.positions.length === 0) return;
+      positions.push(...bucket.positions);
+      uvs.push(...bucket.uvs);
+      geometry.addGroup(start, bucket.positions.length / 3, material);
+      start += bucket.positions.length / 3;
+    });
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+}
+
+/** Material slots shared by every airframe. */
+const MAT = { body: 0, panel: 1, glass: 2, metal: 3, cavity: 4, accent: 5 } as const;
+
+interface FuselageSection {
+  z: number;
+  width: number;
+  belly: number;
+  chine: number;
+  top: number;
+}
+
+const F35_SECTIONS: FuselageSection[] = [
+  { z: 7.85, width: 0.04, belly: 0.02, chine: 0.05, top: 0.1 },
+  { z: 7.4, width: 0.24, belly: -0.02, chine: 0.07, top: 0.26 },
+  { z: 6.9, width: 0.45, belly: -0.12, chine: 0.1, top: 0.42 },
+  { z: 6.35, width: 0.64, belly: -0.22, chine: 0.14, top: 0.56 },
+  { z: 5.85, width: 0.8, belly: -0.3, chine: 0.18, top: 0.66 },
+  { z: 5.3, width: 0.94, belly: -0.36, chine: 0.22, top: 0.74 },
+  { z: 4.6, width: 1.04, belly: -0.4, chine: 0.26, top: 0.79 },
+  { z: 3.8, width: 1.12, belly: -0.44, chine: 0.28, top: 0.81 },
+  { z: 3.0, width: 1.22, belly: -0.48, chine: 0.3, top: 0.8 },
+  { z: 2.2, width: 1.28, belly: -0.5, chine: 0.28, top: 0.76 },
+  { z: 1.4, width: 1.26, belly: -0.5, chine: 0.24, top: 0.72 },
+  { z: 0.4, width: 1.18, belly: -0.47, chine: 0.18, top: 0.67 },
+  { z: -0.8, width: 1.1, belly: -0.43, chine: 0.12, top: 0.61 },
+  { z: -2.0, width: 1.02, belly: -0.37, chine: 0.07, top: 0.55 },
+  { z: -3.2, width: 0.93, belly: -0.31, chine: 0.04, top: 0.49 },
+  { z: -4.4, width: 0.83, belly: -0.25, chine: 0.01, top: 0.43 },
+  { z: -5.6, width: 0.72, belly: -0.19, chine: 0.0, top: 0.37 },
+  { z: -6.6, width: 0.6, belly: -0.14, chine: 0.0, top: 0.31 },
+  { z: -7.3, width: 0.53, belly: -0.1, chine: 0.0, top: 0.27 },
+];
+
+/** Eight-point faceted cross-section: flat belly, hard chine, faceted spine. */
+const sectionRing = (section: FuselageSection): V3[] => {
+  const { z, width: w, belly, chine, top } = section;
+  return [
+    [0, belly, z],
+    [w * 0.64, belly, z],
+    [w, chine, z],
+    [w * 0.62, top, z],
+    [0, top, z],
+    [-w * 0.62, top, z],
+    [-w, chine, z],
+    [-w * 0.64, belly, z],
+  ];
+};
+
+const lerpSections = (sections: FuselageSection[], stride: number): FuselageSection[] => {
+  if (stride <= 1) return sections;
+  const out: FuselageSection[] = [];
+  for (let index = 0; index < sections.length; index += stride) out.push(sections[index]);
+  if (out[out.length - 1] !== sections[sections.length - 1]) out.push(sections[sections.length - 1]);
+  return out;
+};
+
+interface PanelStation {
+  /** Spanwise position (x for wings, height for fins). */
+  span: number;
+  /** Vertical offset of the mid-chord line. */
+  lift: number;
+  /** Leading and trailing edge positions along the aircraft axis. */
+  le: number;
+  te: number;
+  thickness: number;
+}
+
+/**
+ * Thin diamond-section lifting surface: leading edge, upper skin, trailing
+ * edge, lower skin. `transform` re-seats the panel (fins are canted plates).
+ */
+const addPanel = (
+  surface: Surface,
+  stations: PanelStation[],
+  material: number,
+  transform: (point: V3, station: PanelStation) => V3,
+): void => {
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const a = stations[index];
+    const b = stations[index + 1];
+    const midA = a.le + (a.te - a.le) * 0.42;
+    const midB = b.le + (b.te - b.le) * 0.42;
+    const ringA: V3[] = [
+      transform([a.span, a.lift, a.le], a),
+      transform([a.span, a.lift + a.thickness / 2, midA], a),
+      transform([a.span, a.lift, a.te], a),
+      transform([a.span, a.lift - a.thickness / 2, midA], a),
+    ];
+    const ringB: V3[] = [
+      transform([b.span, b.lift, b.le], b),
+      transform([b.span, b.lift + b.thickness / 2, midB], b),
+      transform([b.span, b.lift, b.te], b),
+      transform([b.span, b.lift - b.thickness / 2, midB], b),
+    ];
+    const axis = centroid([...ringA, ...ringB]);
+    for (let point = 0; point < 4; point += 1) {
+      const p0 = ringA[point];
+      const p1 = ringA[(point + 1) % 4];
+      const q1 = ringB[(point + 1) % 4];
+      const q0 = ringB[point];
+      const outward = norm([
+        p0[0] + p1[0] - axis[0] * 2,
+        p0[1] + p1[1] - axis[1] * 2,
+        p0[2] + p1[2] - axis[2] * 2,
+      ]);
+      const u0 = point / 4;
+      const u1 = (point + 1) / 4;
+      surface.quad(p0, p1, q1, q0, outward, [
+        [u0 * 2, index * 0.5],
+        [u1 * 2, index * 0.5],
+        [u1 * 2, (index + 1) * 0.5],
+        [u0 * 2, (index + 1) * 0.5],
+      ], material);
+    }
+  }
+};
+
+const buildF35 = (detail: 0 | 1 | 2): BufferGeometry => {
+  const surface = new Surface(6);
+  const hero = detail === 0;
+  const mid = detail === 1;
+  const stride = hero ? 1 : mid ? 3 : 5;
+
+  /* --- fuselage ------------------------------------------------------- */
+  const sections = lerpSections(F35_SECTIONS, stride);
+  const rings = sections.map(sectionRing);
+  surface.loft(rings, MAT.body, { capStart: true, vScale: 0.22 });
+
+  if (hero) {
+    // Panel break strips across the spine: real seams, not texture.
+    for (const z of [2.6, 0.2, -1.8, -3.4]) {
+      const section = F35_SECTIONS.reduce((best, item) =>
+        Math.abs(item.z - z) < Math.abs(best.z - z) ? item : best,
+      );
+      const width = section.width * 1.02;
+      surface.decal([0, section.top + 0.002, z], width * 2, 0.035, [0, 1, 0], MAT.panel);
+      surface.decal([0, section.belly - 0.002, z - 0.4], width * 1.5, 0.05, [0, -1, 0], MAT.panel);
+    }
+    // Weapon bay door outlines on the belly.
+    for (const side of [-1, 1]) {
+      surface.decal([side * 0.62, -0.47, 0.2], 0.78, 2.6, [0, -1, 0], MAT.panel, Math.PI / 2);
+      surface.decal([side * 0.62, -0.455, 0.2], 0.66, 2.35, [0, -1, 0], MAT.body, Math.PI / 2);
+    }
+    // Refuel receptacle, gun port and DAS apertures.
+    surface.decal([0, 0.68, 2.35], 0.34, 0.5, [0, 1, 0], MAT.panel);
+    surface.decal([0.72, 0.34, 3.4], 0.2, 0.34, [1, 0.2, 0], MAT.cavity);
+    surface.decal([-0.72, 0.34, 3.4], 0.2, 0.34, [-1, 0.2, 0], MAT.cavity);
+    surface.decal([0, -0.28, 6.2], 0.34, 0.42, [0, 0.4, 1], MAT.cavity);
+    surface.decal([0, 0.42, 5.15], 0.3, 0.26, [0, 0.9, 0.4], MAT.cavity);
+  }
+
+  /* --- wings ---------------------------------------------------------- */
+  const wingStations = (): PanelStation[] => {
+    const all: PanelStation[] = [
+      { span: 0.55, lift: 0.0, le: 2.05, te: -3.15, thickness: 0.46 },
+      { span: 1.4, lift: 0.04, le: 1.4, te: -3.05, thickness: 0.32 },
+      { span: 2.6, lift: 0.08, le: 0.6, te: -2.9, thickness: 0.22 },
+      { span: 4.0, lift: 0.11, le: -0.3, te: -2.72, thickness: 0.14 },
+      { span: 5.35, lift: 0.13, le: -1.25, te: -2.55, thickness: 0.07 },
+    ];
+    const kept = hero ? all : mid ? [all[0], all[2], all[4]] : [all[0], all[4]];
+    // Keep the stations on the +X side: the mirror transform below places the
+    // port wing, so pre-mirroring the span would fold it back onto starboard.
+    return kept;
+  };
+
+  for (const side of [-1, 1]) {
+    const stations = wingStations();
+    if (side === 1) {
+      addPanel(surface, stations, MAT.body, (point) => point);
+    } else {
+      addPanel(surface, stations, MAT.body, (point) => [-point[0], point[1], point[2]]);
+    }
+  }
+
+  /* --- horizontal stabilators ---------------------------------------- */
+  for (const side of [-1, 1]) {
+    const all: PanelStation[] = [
+      { span: 0.85, lift: 0.12, le: -5.15, te: -7.7, thickness: 0.3 },
+      { span: 1.8, lift: 0.1, le: -5.95, te: -7.72, thickness: 0.17 },
+      { span: 2.85, lift: 0.06, le: -6.6, te: -7.72, thickness: 0.07 },
+    ];
+    const kept = hero ? all : mid ? [all[0], all[2]] : [all[0], all[2]];
+    addPanel(
+      surface,
+      kept.map((station) => ({ ...station, span: station.span * side })),
+      MAT.panel,
+      (point) => point,
+    );
+  }
+
+  /* --- twin canted vertical tails ------------------------------------ */
+  if (hero || mid) {
+    for (const side of [-1, 1]) {
+      const stations: PanelStation[] = [
+        { span: 0, lift: 0, le: -2.9, te: -5.75, thickness: 0.28 },
+        { span: 1.5, lift: 0, le: -3.85, te: -6.0, thickness: 0.16 },
+        { span: 3.0, lift: 0, le: -4.75, te: -6.05, thickness: 0.07 },
+      ];
+      const kept = hero ? stations : [stations[0], stations[2]];
+      // Build in the YZ plane at x = 0, then cant outward and seat on the spine.
+      const cant = (25 * Math.PI) / 180;
+      // The fin is authored spanwise along local X; here that axis becomes the
+      // vertical one, canted outward about the fuselage reference line.
+      addPanel(surface, kept, MAT.body, (point) => {
+        const height = point[0];
+        const thickness = point[1];
+        const lateral = thickness * Math.cos(cant) - height * Math.sin(cant);
+        const vertical = thickness * Math.sin(cant) + height * Math.cos(cant);
+        return [side * (0.86 + lateral), 0.5 + vertical, point[2]];
+      });
+    }
+  }
+
+  /* --- canopy --------------------------------------------------------- */
+  const canopyStations: Array<{ z: number; width: number; top: number }> = hero
+    ? [
+        { z: 5.75, width: 0.24, top: 0.76 },
+        { z: 5.4, width: 0.34, top: 0.9 },
+        { z: 4.95, width: 0.4, top: 1.0 },
+        { z: 4.45, width: 0.41, top: 1.03 },
+        { z: 3.95, width: 0.38, top: 0.99 },
+        { z: 3.55, width: 0.3, top: 0.9 },
+        { z: 3.3, width: 0.2, top: 0.82 },
+      ]
+    : [
+        { z: 5.75, width: 0.24, top: 0.76 },
+        { z: 4.45, width: 0.41, top: 1.03 },
+        { z: 3.3, width: 0.2, top: 0.82 },
+      ];
+  surface.loft(
+    canopyStations.map((station) => {
+      const ring: V3[] = [
+        [0, station.top * 0.55 + 0.12, station.z],
+        [station.width, station.top * 0.5 + 0.12, station.z],
+        [station.width * 0.55, station.top, station.z],
+        [0, station.top * 1.04, station.z],
+        [-station.width * 0.55, station.top, station.z],
+        [-station.width, station.top * 0.5 + 0.12, station.z],
+      ];
+      return ring;
+    }),
+    MAT.glass,
+    { vScale: 0.9 },
+  );
+  if (hero) {
+    // Canopy sill and the windshield bow.
+    for (const side of [-1, 1]) {
+      surface.quad(
+        [side * 0.54, 0.72, 6.0],
+        [side * 0.54, 0.72, 3.05],
+        [side * 0.6, 0.78, 3.05],
+        [side * 0.6, 0.78, 6.0],
+        [side, 0.2, 0],
+        [[0, 0], [0, 1], [1, 1], [1, 0]],
+        MAT.accent,
+      );
+    }
+    surface.quad(
+      [0, 0.62, 6.0],
+      [-0.34, 0.62, 6.0],
+      [-0.28, 0.94, 5.66],
+      [0.28, 0.94, 5.66],
+      [0, 0.4, 1],
+      [[0, 0], [1, 0], [1, 1], [0, 1]],
+      MAT.accent,
+    );
+  }
+
+  /* --- caret inlets --------------------------------------------------- */
+  if (hero || mid) {
+    for (const side of [-1, 1]) {
+      const ring = (z: number, outer: number, inner: number, top: number, bottom: number): V3[] => [
+        [side * inner, top, z],
+        [side * outer, top * 0.72, z - 0.1],
+        [side * outer, bottom, z - 0.18],
+        [side * inner, bottom, z - 0.06],
+      ];
+      const rings = [
+        ring(2.5, 1.33, 0.98, 0.12, -0.34),
+        ring(1.5, 1.32, 0.99, 0.2, -0.38),
+        ring(0.4, 1.3, 1.0, 0.24, -0.38),
+        ring(-0.5, 1.24, 0.99, 0.22, -0.34),
+      ];
+      surface.loft(rings, MAT.body, { capStart: true, vScale: 0.5 });
+    }
+  }
+
+  /* --- engine nozzle --------------------------------------------------- */
+  if (hero || mid) {
+    const nozzle: V3[][] = [];
+    const steps = hero ? 4 : 2;
+    for (let index = 0; index <= steps; index += 1) {
+      const t = index / steps;
+      const z = -7.35 - t * 0.85;
+      const radius = 0.5 + t * 0.07;
+      const ring: V3[] = [];
+      for (let point = 0; point < 16; point += 1) {
+        const angle = (point / 16) * Math.PI * 2;
+        ring.push([Math.cos(angle) * radius, 0.06 + Math.sin(angle) * radius, z]);
+      }
+      nozzle.push(ring);
+    }
+    surface.loft(nozzle, MAT.metal, { capEnd: true, vScale: 0.6 });
+    // Petal highlights: thin plates along the nozzle exterior.
+    if (hero) {
+      for (let point = 0; point < 16; point += 1) {
+        const angle = ((point + 0.5) / 16) * Math.PI * 2;
+        const radius = 0.52;
+        const x = Math.cos(angle) * radius;
+        const y = 0.06 + Math.sin(angle) * radius;
+        surface.quad(
+          [x * 0.98, 0.06 + (y - 0.06) * 0.98, -7.3],
+          [x * 1.02, 0.06 + (y - 0.06) * 1.02, -7.3],
+          [x * 1.06, 0.06 + (y - 0.06) * 1.06, -8.1],
+          [x * 1.0, 0.06 + (y - 0.06) * 1.0, -8.1],
+          norm([x, y - 0.06, 0]),
+          [[0, 0], [1, 0], [1, 1], [0, 1]],
+          MAT.metal,
+        );
+      }
+    }
+  } else {
+    const ring: V3[] = [];
+    for (let point = 0; point < 8; point += 1) {
+      const angle = (point / 8) * Math.PI * 2;
+      ring.push([Math.cos(angle) * 0.5, 0.06 + Math.sin(angle) * 0.5, -7.2]);
+    }
+    const tip: V3[] = [];
+    for (let point = 0; point < 8; point += 1) {
+      const angle = (point / 8) * Math.PI * 2;
+      tip.push([Math.cos(angle) * 0.54, 0.06 + Math.sin(angle) * 0.54, -8.1]);
+    }
+    surface.loft([ring, tip], MAT.metal, { capEnd: true });
+  }
+
+  /* --- electro-optical targeting set under the nose ------------------- */
+  if (hero || mid) {
+    const z0 = 6.3;
+    const z1 = 5.5;
+    const ring = (z: number, width: number): V3[] => [
+      [0, -0.2, z],
+      [width, -0.26, z],
+      [width, -0.44, z],
+      [0, -0.5, z - 0.02],
+      [-width, -0.44, z],
+      [-width, -0.26, z],
+    ].map((point) => [point[0], point[1], point[2]] as V3);
+    surface.loft([ring(z0, 0.26), ring(z1, 0.3)], MAT.glass, { capStart: true });
+  }
+
+  /* --- nose probe and AoA vanes --------------------------------------- */
+  if (hero) {
+    const probe: V3[][] = [
+      [[0, 0.03, 7.9], [0.02, 0.03, 7.9], [0.02, 0.06, 7.9], [0, 0.06, 7.9]],
+      [[0, 0.035, 8.55], [0.012, 0.035, 8.55], [0.012, 0.055, 8.55], [0, 0.055, 8.55]],
+    ].map((ring) => ring as V3[]);
+    surface.loft(probe, MAT.metal);
+    for (const side of [-1, 1]) {
+      surface.quad(
+        [side * 0.6, -0.18, 6.9],
+        [side * 0.66, -0.18, 6.86],
+        [side * 0.66, -0.16, 6.7],
+        [side * 0.6, -0.16, 6.74],
+        [side * 0.4, 0, 0.6],
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        MAT.metal,
+      );
+    }
+  }
+
+  return surface.build();
+};
+
+/* -------------------------------------------------------------------------
+ * Materials
+ * ---------------------------------------------------------------------- */
+
+const mulberry = (seed: number): (() => number) => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+/**
+ * Panel texture: an off-white base (the material colour supplies the grey) with
+ * fine panel breaks, RAM patch edges and access doors. Generated once per
+ * airframe; browsers only — the Node test environment falls back to flat
+ * materials, which is fine because it never renders.
+ */
+const buildPanelTexture = (seed: number): Texture | null => {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  const random = mulberry(seed);
+
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, size, size);
+
+  // Broad RAM patches with a faint tonal shift.
+  for (let index = 0; index < 34; index += 1) {
+    const w = 40 + random() * 150;
+    const h = 26 + random() * 110;
+    const x = random() * size;
+    const y = random() * size;
+    context.fillStyle = `rgba(0,0,0,${0.008 + random() * 0.014})`;
+    context.fillRect(x, y, w, h);
+    context.strokeStyle = 'rgba(0,0,0,0.07)';
+    context.lineWidth = 1;
+    context.strokeRect(x + 0.5, y + 0.5, w, h);
+  }
+
+  // Long structural seams.
+  context.strokeStyle = 'rgba(0,0,0,0.08)';
+  for (let index = 0; index < 20; index += 1) {
+    context.beginPath();
+    if (random() > 0.5) {
+      const y = random() * size;
+      context.moveTo(0, y);
+      context.lineTo(size, y + (random() - 0.5) * 40);
+    } else {
+      const x = random() * size;
+      context.moveTo(x, 0);
+      context.lineTo(x + (random() - 0.5) * 40, size);
+    }
+    context.stroke();
+  }
+
+  // Sawtooth RAM edges (the signature zig-zag of stealth panel breaks).
+  context.strokeStyle = 'rgba(0,0,0,0.1)';
+  for (let line = 0; line < 5; line += 1) {
+    const y = 60 + random() * (size - 120);
+    context.beginPath();
+    context.moveTo(40, y);
+    for (let x = 40; x < size - 40; x += 12) {
+      context.lineTo(x + 6, y + (x % 24 === 4 ? 4 : -4));
+    }
+    context.stroke();
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(2, 2);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+};
+
+const buildRoughnessTexture = (seed: number): Texture | null => {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  const random = mulberry(seed + 91);
+  context.fillStyle = '#9a9a9a';
+  context.fillRect(0, 0, size, size);
+  for (let index = 0; index < 70; index += 1) {
+    const value = Math.round(120 + random() * 80);
+    context.fillStyle = `rgb(${value},${value},${value})`;
+    context.fillRect(random() * size, random() * size, 20 + random() * 90, 14 + random() * 70);
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(2, 2);
+  return texture;
+};
+
+export interface AircraftLodModel {
+  geometry: BufferGeometry;
+  materials: Material[];
+  triangles: number;
+}
+
+export interface AircraftModel {
+  asset: AircraftAsset;
+  /** Index 0 = hero, 1 = mid, 2 = far silhouette. */
+  lods: AircraftLodModel[];
+}
+
+const models = new Map<string, AircraftModel | null>();
+const disposables: Array<{ dispose: () => void }> = [];
+
+const buildMaterials = (asset: AircraftAsset): Material[] => {
+  const panelMap = buildPanelTexture(0x5f35);
+  const roughnessMap = buildRoughnessTexture(0x5f35);
+  if (panelMap) disposables.push(panelMap);
+  if (roughnessMap) disposables.push(roughnessMap);
+  const { palette } = asset;
+
+  const body = new MeshStandardMaterial({
+    color: palette.body,
+    map: panelMap ?? undefined,
+    roughnessMap: roughnessMap ?? undefined,
+    metalness: 0.34,
+    roughness: 0.52,
+    envMapIntensity: 0.9,
+  });
+  const panel = new MeshStandardMaterial({
+    color: palette.panel,
+    map: panelMap ?? undefined,
+    roughnessMap: roughnessMap ?? undefined,
+    metalness: 0.32,
+    roughness: 0.58,
+  });
+  const glass = new MeshStandardMaterial({
+    color: palette.glass,
+    metalness: 0.72,
+    roughness: 0.1,
+    emissive: '#1d2b33',
+    emissiveIntensity: 0.35,
+  });
+  const metal = new MeshStandardMaterial({
+    color: palette.metal,
+    metalness: 0.85,
+    roughness: 0.38,
+  });
+  const cavity = new MeshStandardMaterial({
+    color: palette.cavity,
+    metalness: 0.2,
+    roughness: 0.9,
+  });
+  const accent = new MeshStandardMaterial({
+    color: palette.accent,
+    metalness: 0.45,
+    roughness: 0.45,
+  });
+
+  const materials = [body, panel, glass, metal, cavity, accent];
+  // The airframe is a shell of thin panels: double-sided rendering keeps every
+  // facet visible and lets three flip the normal for back faces, so a seam that
+  // ends up wound the other way still shades correctly.
+  for (const material of materials) material.side = DoubleSide;
+  for (const material of materials) disposables.push(material);
+  return materials;
+};
+
+/** Builds (once) and returns the model for an asset id, or null when unknown. */
+export const aircraftModel = (assetId: string): AircraftModel | null => {
+  const cached = models.get(assetId);
+  if (cached !== undefined) return cached;
+  const asset = resolveAircraftAsset(assetId);
+  if (!asset) {
+    models.set(assetId, null);
+    return null;
+  }
+
+  const materials = buildMaterials(asset);
+  const scale = asset.length / asset.real.length;
+  const lift = 0.58; // belly clearance in metres, so the origin sits under it
+  const transform = new Matrix4().makeScale(scale, scale, scale);
+  transform.multiply(new Matrix4().makeTranslation(0, lift, 0));
+
+  const lods: AircraftLodModel[] = ([0, 1, 2] as const).map((detail) => {
+    const geometry = buildF35(detail);
+    geometry.applyMatrix4(transform);
+    geometry.computeBoundingSphere();
+    return {
+      geometry,
+      materials,
+      triangles: geometry.getAttribute('position').count / 3,
+    };
+  });
+
+  const model: AircraftModel = { asset, lods };
+  models.set(assetId, model);
+  return model;
+};
+
+/** Frees every generated geometry, texture and material. */
+export const disposeAircraftModels = (): void => {
+  for (const model of models.values()) {
+    if (!model) continue;
+    for (const lod of model.lods) lod.geometry.dispose();
+  }
+  for (const item of disposables) item.dispose();
+  disposables.length = 0;
+  models.clear();
+};

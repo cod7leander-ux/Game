@@ -39,6 +39,7 @@ import { CityLayer } from './CityLayer';
 import { CapitalLayer } from './CapitalLayer';
 import { SurfaceDetailLayer } from './SurfaceDetailLayer';
 import { BaseLayer } from './BaseLayer';
+import { disposeAircraftModels } from './units/aircraftGeometry';
 import { UnitLayer } from './units/UnitLayer';
 import { ProjectileLayer } from './ProjectileLayer';
 import type { BattleProjectileView, MapLayerId, MapRegionView, UnitTokenView } from '../game/types';
@@ -758,6 +759,9 @@ export class GlobeRenderer {
       // zoom they would be larger than the districts they stand in.
       this.armyMarkers.object.visible = altitude >= 0.03;
       this.unitLayer.object.visible = altitude >= 0.022 || this.rig.isDirect;
+      // Airframe detail tiers follow the real camera, so the hero mesh exists
+      // only in chase/cockpit and airfield views.
+      this.unitLayer.updateCamera(this.rig.camera.position);
       this.stars.rotation.y += deltaSeconds * 0.0025;
 
       this.oceanMaterial.uniforms.uTime.value = time * 0.001;
@@ -802,6 +806,7 @@ export class GlobeRenderer {
     this.cloudMaterial.dispose();
     this.clouds.geometry.dispose();
     this.surfaceMaterial.dispose();
+    disposeAircraftModels();
     this.armyMarkers.dispose();
     this.regionLayer.dispose();
     this.cityLayer.dispose();

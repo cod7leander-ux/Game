@@ -303,12 +303,12 @@ export class CameraRig {
         .copy(this.unitPosition)
         .addScaledVector(this.directForward, -chaseDistance)
         .addScaledVector(this.normal, chaseHeight);
-      // Aim slightly below the unit: the aircraft then rides above the HUD
-      // instead of sitting underneath it, and the horizon stays in frame.
+      // Aim just under the unit so it rides high in frame, clear of the HUD,
+      // while staying inside the vertical field of view.
       this.directLookTarget
         .copy(this.unitPosition)
         .addScaledVector(this.directForward, target.lookAhead * 0.45 * this.directZoom)
-        .addScaledVector(this.normal, -target.distance * 0.4 * this.directZoom);
+        .addScaledVector(this.normal, -target.distance * 0.06 * this.directZoom);
     }
 
     this.position.lerp(this.directCameraPosition, blend);

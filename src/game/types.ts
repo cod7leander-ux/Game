@@ -339,6 +339,11 @@ export interface UnitTokenView {
   countryId?: string;
   /** True when the player may take direct control of this token. */
   controllable?: boolean;
+  /**
+   * Visual asset resolved from the unit's tactical profile. Renderer-only:
+   * gameplay never branches on it.
+   */
+  assetId?: string;
 }
 
 /** A selectable strategic unit token, ready for direct control. */

@@ -16,8 +16,10 @@ import {
 import { GAME } from '../core/config';
 import { hashString } from '../core/math';
 import { GEO_AIRPORTS, GEO_PORTS } from '../geo';
+import { displayAircraftId } from './assets/aircraftAssets';
 import { baseAnchor } from './baseAnchors';
 import { surfaceReliefAt } from './globeGeography';
+import { aircraftModel } from './units/aircraftGeometry';
 
 /**
  * Military installation layer.
@@ -116,6 +118,8 @@ export class BaseLayer {
   private readonly piers: InstancedMesh;
   private readonly warehouses: InstancedMesh;
   private readonly cranes: InstancedMesh;
+  /** Parked airframes on military ramps, drawn from the aircraft asset. */
+  private readonly parked: InstancedMesh[] = [];
 
   private surface: Mesh | null = null;
   private readonly raycaster = new Raycaster();
@@ -169,6 +173,18 @@ export class BaseLayer {
       this.beaconMaterial,
       PORTS.length,
     );
+
+    const parkedModel = aircraftModel(displayAircraftId);
+    const parkedLod = parkedModel?.lods[0];
+    if (parkedLod) {
+      const military = AIRPORTS.filter((site) => site.military).length;
+      const mesh = new InstancedMesh(parkedLod.geometry, parkedLod.materials, military * 2);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 5;
+      mesh.visible = false;
+      this.parked.push(mesh);
+      this.object.add(mesh);
+    }
 
     for (const mesh of [
       this.runways,
@@ -259,6 +275,20 @@ export class BaseLayer {
         hangarIndex += 1;
       }
 
+      if (this.parked.length > 0 && site.military) {
+        const parked = this.parked[0];
+        for (let slot = 0; slot < 2; slot += 1) {
+          this.frameAt(site.lon, site.lat, site.relief, site.angle);
+          this.dummy.translateX((slot - 0.5) * 0.0062);
+          this.dummy.translateZ(0.0016);
+          this.dummy.translateY(0.0002);
+          this.dummy.rotateY(Math.PI / 2 + (slot === 0 ? 0.12 : -0.1));
+          this.dummy.scale.setScalar(0.26);
+          this.dummy.updateMatrix();
+          parked.setMatrixAt(index * 2 + slot, this.dummy.matrix);
+        }
+      }
+
       this.frameAt(site.lon, site.lat, site.relief, site.angle);
       this.dummy.translateX(0.0044);
       this.dummy.translateZ(0.0022);
@@ -273,7 +303,7 @@ export class BaseLayer {
       this.beacons.setMatrixAt(index, this.dummy.matrix);
     });
 
-    for (const mesh of [this.runways, this.aprons, this.hangars, this.towers, this.beacons]) {
+    for (const mesh of [this.runways, this.aprons, this.hangars, this.towers, this.beacons, ...this.parked]) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
@@ -321,9 +351,22 @@ export class BaseLayer {
     this.piers.visible = altitude < 0.04;
     this.warehouses.visible = altitude < 0.032;
     this.cranes.visible = altitude < 0.032;
+    for (const mesh of this.parked) mesh.visible = altitude < 0.03;
   }
 
   dispose(): void {
+    const parkedModel = aircraftModel(displayAircraftId);
+    const parkedLod = parkedModel?.lods[0];
+    if (parkedLod) {
+      const military = AIRPORTS.filter((site) => site.military).length;
+      const mesh = new InstancedMesh(parkedLod.geometry, parkedLod.materials, military * 2);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 5;
+      mesh.visible = false;
+      this.parked.push(mesh);
+      this.object.add(mesh);
+    }
+
     for (const mesh of [
       this.runways,
       this.aprons,
@@ -333,6 +376,7 @@ export class BaseLayer {
       this.piers,
       this.warehouses,
       this.cranes,
+      ...this.parked,
     ]) {
       mesh.geometry.dispose();
       mesh.dispose();

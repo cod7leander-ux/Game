@@ -113,7 +113,16 @@ const OVERRIDES: Record<string, Partial<TacticalProfile>> = {
   inf_rifle: { speed: 5.5, sensor: 420, spacing: 18, standoff: 0.55 },
   tank_mbt: { speed: 11, sensor: 520, spacing: 34, standoff: 0.6 },
   art_towed: { speed: 4, sensor: 380, spacing: 44, standoff: 0.85 },
-  air_fighter: { altitude: 2400, speed: 190, turnRate: 0.9, sensor: 2800, spacing: 170 },
+  // First authored airframe: the fighter slot is the F-35A. Only the visual
+  // asset changes; its stats, weapons and handling stay data-driven.
+  air_fighter: {
+    altitude: 2400,
+    speed: 190,
+    turnRate: 0.9,
+    sensor: 2800,
+    spacing: 170,
+    assetId: 'aircraft:f35',
+  },
   air_attackheli: { altitude: 230, speed: 62, turnRate: 1.5, sensor: 1700, spacing: 85 },
   air_uav: { altitude: 1400, speed: 46, turnRate: 0.8, sensor: 3000, spacing: 120 },
 };

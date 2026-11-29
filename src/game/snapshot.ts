@@ -977,6 +977,7 @@ const buildMapUnits = (
           armyId: army.id,
           countryId: country.id,
           controllable: own,
+          assetId: profile.assetId,
         });
       });
     });
@@ -1107,6 +1108,7 @@ const buildBattleUnits = (
       selected: unit.id === selectedUnitId,
       selectable: true,
       scale: TACTICAL.battleTokenScale,
+      assetId: profile.assetId,
     });
   }
   return tokens;
@@ -1222,6 +1224,7 @@ const buildDirectView = (
       armyId: entity.armyId,
       countryId: entity.countryId,
       controllable: true,
+      assetId: entity.profile.assetId,
     },
     ...state.contacts.map(
       (contact): UnitTokenView => ({
@@ -1242,6 +1245,7 @@ const buildDirectView = (
         armyId: contact.armyId,
         countryId: contact.countryId,
         controllable: false,
+        assetId: tacticalProfileOrFallback(contact.unitId).assetId,
       }),
     ),
   ];
