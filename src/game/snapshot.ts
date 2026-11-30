@@ -978,7 +978,7 @@ const buildMapUnits = (
           armyId: army.id,
           countryId: country.id,
           controllable: own,
-          assetId: airframeFor(country.id, unitId, profile.assetId),
+          assetId: airframeFor(country.id, unitId, profile.assetId, armyIndex),
         });
       });
     });
@@ -1163,6 +1163,12 @@ const buildDirectView = (
   const domain: DirectControlView['domain'] =
     unit?.domain === 'air' ? 'air' : unit?.domain === 'naval' ? 'naval' : 'ground';
   const countryName = definition ? localize(definition.name, locale) : entity.countryId;
+  // The airframe follows the same per-army roster slot the strategic map uses,
+  // so the aircraft you take control of is the one shown on the map token.
+  const armyIndex = Math.max(
+    0,
+    country ? country.military.armies.findIndex((entry) => entry.id === entity.armyId) : 0,
+  );
 
   const contactView = (contact: (typeof state.contacts)[number]): DirectContactView => {
     const contactCountry = COUNTRY_BY_ID[contact.countryId];
@@ -1226,7 +1232,7 @@ const buildDirectView = (
       armyId: entity.armyId,
       countryId: entity.countryId,
       controllable: true,
-      assetId: airframeFor(entity.countryId, entity.unitId, entity.profile.assetId),
+      assetId: airframeFor(entity.countryId, entity.unitId, entity.profile.assetId, armyIndex),
     },
     ...state.contacts.map(
       (contact): UnitTokenView => ({

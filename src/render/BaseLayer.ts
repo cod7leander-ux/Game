@@ -16,7 +16,7 @@ import {
 import { GAME } from '../core/config';
 import { hashString } from '../core/math';
 import { GEO_AIRPORTS, GEO_PORTS } from '../geo';
-import { airframeFor, displayAircraftId } from './assets/aircraftAssets';
+import { airframesFor, displayAircraftId } from './assets/aircraftAssets';
 import { baseAnchor } from './baseAnchors';
 import { surfaceReliefAt } from './globeGeography';
 import { aircraftModel } from './units/aircraftGeometry';
@@ -287,23 +287,23 @@ export class BaseLayer {
       }
 
       if (site.military) {
-        const airframe = airframeFor(site.countryId, 'air_fighter', displayAircraftId);
-        const parked = airframe ? this.ensureParked(airframe, military * 2) : null;
-        if (parked) {
-          for (let slot = 0; slot < 2; slot += 1) {
-            const parkedIndex = parkedCounts.get(airframe!) ?? 0;
-            parkedCounts.set(airframe!, parkedIndex + 1);
-            this.frameAt(site.lon, site.lat, site.relief, site.angle);
-            this.dummy.translateX((slot - 0.5) * 0.0062);
-            this.dummy.translateZ(0.0016);
-            this.dummy.translateY(0.0002);
-            this.dummy.rotateY(Math.PI / 2 + (slot === 0 ? 0.12 : -0.1));
-            this.dummy.scale.setScalar(0.26);
-            this.dummy.updateMatrix();
-            parked.setMatrixAt(parkedIndex, this.dummy.matrix);
-          }
-          parked.count = Math.min(military * 2, Math.max(parked.count, (parkedCounts.get(airframe!) ?? 0)));
-        }
+        // One parked example of every airframe the base's country fields.
+        const airframes = airframesFor(site.countryId, 'air_fighter', displayAircraftId);
+        airframes.forEach((airframe, slot) => {
+          const parked = this.ensureParked(airframe, military * 3);
+          if (!parked) return;
+          const parkedIndex = parkedCounts.get(airframe) ?? 0;
+          parkedCounts.set(airframe, parkedIndex + 1);
+          this.frameAt(site.lon, site.lat, site.relief, site.angle);
+          this.dummy.translateX((slot - (airframes.length - 1) / 2) * 0.0048);
+          this.dummy.translateZ(0.0016);
+          this.dummy.translateY(0.0002);
+          this.dummy.rotateY(Math.PI / 2 + (slot % 2 === 0 ? 0.12 : -0.1));
+          this.dummy.scale.setScalar(0.26);
+          this.dummy.updateMatrix();
+          parked.setMatrixAt(parkedIndex, this.dummy.matrix);
+          parked.count = Math.min(military * 3, Math.max(parked.count, parkedIndex + 1));
+        });
       }
 
       this.frameAt(site.lon, site.lat, site.relief, site.angle);

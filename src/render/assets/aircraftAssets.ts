@@ -12,7 +12,14 @@
  * swaps the geometry without any gameplay change.
  */
 
-export type AircraftShape = 'f35' | 'f22' | 'fighter' | 'delta' | 'heavy';
+export type AircraftShape = 'f35' | 'f22' | 'f16' | 'fighter' | 'delta' | 'heavy';
+
+/**
+ * Surface treatment: `panel` is the bold faceted RAM patchwork used by the
+ * stealth jets, `smooth` is the finer, lower-contrast panelling of a
+ * conventionally finished airframe.
+ */
+export type AircraftSurface = 'panel' | 'smooth';
 
 export interface AircraftPalette {
   /** Main skin, panel and glass colours as CSS hex. */
@@ -39,6 +46,8 @@ export interface AircraftAsset {
   length: number;
   shape: AircraftShape;
   palette: AircraftPalette;
+  /** Optional surface treatment, defaults to the stealth panel finish. */
+  surface?: AircraftSurface;
   /** Reserved for the GLB pipeline; null means the procedural shape is used. */
   modelUrl: string | null;
   materialId: string;
@@ -67,6 +76,16 @@ const F22_PALETTE: AircraftPalette = {
   glass: '#3b3626',
   metal: '#43454a',
   cavity: '#141719',
+};
+
+const F16_PALETTE: AircraftPalette = {
+  body: '#6b7178',
+  panel: '#575d64',
+  accent: '#aab0b7',
+  // The Viper's canopy carries a faint gold-tinted coating.
+  glass: '#2c332f',
+  metal: '#4a4d51',
+  cavity: '#101315',
 };
 
 const registry = new Map<string, AircraftAsset>();
@@ -112,28 +131,73 @@ export const F22_ASSET = registerAircraftAsset({
 });
 
 /**
- * Country airframe roster: which registered airframe a country fields for a
- * given unit slot. This is look-up data only — cost, stats, weapons and
- * handling stay in the unit catalogue, so swapping an airframe never changes
- * gameplay or balance.
- *
- * Any country without an entry keeps the tactical profile's airframe.
+ * The F-16C Fighting Falcon: 15.1 m long, 10 m span, a single vertical tail, one
+ * ventral intake and one engine. Same scene-unit scale per metre as the other
+ * airframes, so it sits correctly beside the Raptor and the Lightning II.
  */
-const COUNTRY_AIRFRAMES: Record<string, Record<string, string>> = {
-  USA: { air_fighter: F22_ASSET.assetId },
+export const F16_ASSET = registerAircraftAsset({
+  assetId: 'aircraft:f16',
+  name: 'F-16C Fighting Falcon',
+  real: { length: 15.06, span: 9.96, height: 4.88 },
+  length: 0.0249,
+  shape: 'f16',
+  palette: F16_PALETTE,
+  surface: 'smooth',
+  modelUrl: null,
+  materialId: 'mat.aircraft.f16',
+  lodDistance: { hero: 0.13, mid: 0.4 },
+});
+
+/**
+ * Country airframe roster: the registered airframes a country fields for a unit
+ * slot, in preference order. This is look-up data only — cost, stats, weapons
+ * and handling stay in the unit catalogue, so swapping an airframe never
+ * changes gameplay or balance.
+ *
+ * A slot with more than one entry cycles through them across a country's armies
+ * (see `airframeFor`), which is how the USA fields Raptors, Vipers and Lightning
+ * IIs without duplicating any aircraft system. Any country or slot without an
+ * entry keeps the tactical profile's airframe.
+ */
+const COUNTRY_AIRFRAMES: Record<string, Record<string, readonly string[]>> = {
+  USA: {
+    air_fighter: [F22_ASSET.assetId, F16_ASSET.assetId, F35_ASSET.assetId],
+  },
 };
 
 /**
  * Resolves the airframe a country fields for a unit slot, falling back to the
- * profile default. Returns undefined when nothing is registered, which keeps
- * the renderer on the generic archetype silhouette.
+ * profile default. `variant` (the index of the army the unit belongs to) picks
+ * one entry from a multi-airframe roster deterministically, so a given unit
+ * always renders as the same airframe. Returns undefined when nothing is
+ * registered, which keeps the renderer on the generic archetype silhouette.
  */
 export const airframeFor = (
   countryId: string | null | undefined,
   unitId: string,
   fallback: string | null | undefined,
-): string | undefined =>
-  (countryId ? COUNTRY_AIRFRAMES[countryId]?.[unitId] : undefined) ?? fallback ?? undefined;
+  variant = 0,
+): string | undefined => {
+  const roster = countryId ? COUNTRY_AIRFRAMES[countryId]?.[unitId] : undefined;
+  if (!roster || roster.length === 0) return fallback ?? undefined;
+  const index = ((variant % roster.length) + roster.length) % roster.length;
+  return roster[index];
+};
+
+/**
+ * Every airframe a country can field for a unit slot, primary first. Bases use
+ * this to park one of each airframe the country flies.
+ */
+export const airframesFor = (
+  countryId: string | null | undefined,
+  unitId: string,
+  fallback: string | null | undefined,
+): string[] => {
+  const roster = countryId ? COUNTRY_AIRFRAMES[countryId]?.[unitId] : undefined;
+  const listed = roster ? roster.filter((assetId) => registry.has(assetId)) : [];
+  if (listed.length > 0) return [...new Set(listed)];
+  return fallback ? [fallback] : [];
+};
 
 /**
  * Airframe shown parked on military ramps for close inspection. Bases follow
