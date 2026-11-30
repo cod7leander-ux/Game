@@ -12,7 +12,7 @@
  * swaps the geometry without any gameplay change.
  */
 
-export type AircraftShape = 'f35' | 'f22' | 'f16' | 'fighter' | 'delta' | 'heavy';
+export type AircraftShape = 'f35' | 'f22' | 'f16' | 'f15' | 'fighter' | 'delta' | 'heavy';
 
 /**
  * Surface treatment: `panel` is the bold faceted RAM patchwork used by the
@@ -88,6 +88,17 @@ const F16_PALETTE: AircraftPalette = {
   cavity: '#101315',
 };
 
+const F15_PALETTE: AircraftPalette = {
+  // Air-superiority ghost greys: a lighter, slightly cooler finish than the
+  // Raptor's, so the two grey fighters stay distinguishable side by side.
+  body: '#79818a',
+  panel: '#636b74',
+  accent: '#b0b8c0',
+  glass: '#26302f',
+  metal: '#4c5056',
+  cavity: '#0f1315',
+};
+
 const registry = new Map<string, AircraftAsset>();
 
 export const registerAircraftAsset = (asset: AircraftAsset): AircraftAsset => {
@@ -149,19 +160,37 @@ export const F16_ASSET = registerAircraftAsset({
 });
 
 /**
+ * The F-15C Eagle: 19.4 m long, 13 m span, twin tails, twin engines and the
+ * large shoulder-mounted intake trunks of the Eagle. Same scene-unit scale per
+ * metre as the other airframes, so its real-world size relationship holds.
+ */
+export const F15_ASSET = registerAircraftAsset({
+  assetId: 'aircraft:f15',
+  name: 'F-15C Eagle',
+  real: { length: 19.43, span: 13.05, height: 5.63 },
+  length: 0.0321,
+  shape: 'f15',
+  palette: F15_PALETTE,
+  surface: 'smooth',
+  modelUrl: null,
+  materialId: 'mat.aircraft.f15',
+  lodDistance: { hero: 0.165, mid: 0.5 },
+});
+
+/**
  * Country airframe roster: the registered airframes a country fields for a unit
  * slot, in preference order. This is look-up data only — cost, stats, weapons
  * and handling stay in the unit catalogue, so swapping an airframe never
  * changes gameplay or balance.
  *
  * A slot with more than one entry cycles through them across a country's armies
- * (see `airframeFor`), which is how the USA fields Raptors, Vipers and Lightning
- * IIs without duplicating any aircraft system. Any country or slot without an
- * entry keeps the tactical profile's airframe.
+ * (see `airframeFor`), which is how the USA fields Raptors, Eagles, Vipers and
+ * Lightning IIs without duplicating any aircraft system. Any country or slot
+ * without an entry keeps the tactical profile's airframe.
  */
 const COUNTRY_AIRFRAMES: Record<string, Record<string, readonly string[]>> = {
   USA: {
-    air_fighter: [F22_ASSET.assetId, F16_ASSET.assetId, F35_ASSET.assetId],
+    air_fighter: [F22_ASSET.assetId, F15_ASSET.assetId, F16_ASSET.assetId, F35_ASSET.assetId],
   },
 };
 

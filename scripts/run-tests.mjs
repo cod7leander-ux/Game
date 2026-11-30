@@ -14,6 +14,7 @@ const entries = [
   { entry: 'scripts/warfare-smoke.ts', name: 'warfare-smoke' },
   { entry: 'scripts/sandbox-smoke.ts', name: 'sandbox-smoke' },
   { entry: 'scripts/direct-smoke.ts', name: 'direct-smoke' },
+  { entry: 'scripts/aircraft-smoke.ts', name: 'aircraft-smoke' },
 ];
 
 const only = process.argv[2];

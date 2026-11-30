@@ -884,11 +884,16 @@ const F16_SECTIONS: FuselageSection[] = [
 ];
 
 /**
- * Rounded superellipse section used by the F-16's circular fuselage. The
- * exponents squash the sides and belly just enough to keep a flat-ish underside
- * where the intake and wings meet, without the hard chine of the stealth jets.
+ * Rounded superellipse section used by the conventionally finished fighters.
+ * The F-16 passes the default exponents for its round fuselage; the F-15 passes
+ * squarer ones, because the Eagle's fuselage is a broad box with flat sides.
  */
-const ovalRing = (section: FuselageSection, points: number): V3[] => {
+const ovalRing = (
+  section: FuselageSection,
+  points: number,
+  powerX = 0.8,
+  powerY = 0.72,
+): V3[] => {
   const mid = (section.top + section.belly) / 2;
   const half = (section.top - section.belly) / 2;
   const ring: V3[] = [];
@@ -897,8 +902,8 @@ const ovalRing = (section: FuselageSection, points: number): V3[] => {
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     ring.push([
-      Math.sign(cos) * Math.pow(Math.abs(cos), 0.8) * section.width,
-      mid + Math.sign(sin) * Math.pow(Math.abs(sin), 0.72) * half,
+      Math.sign(cos) * Math.pow(Math.abs(cos), powerX) * section.width,
+      mid + Math.sign(sin) * Math.pow(Math.abs(sin), powerY) * half,
       section.z,
     ]);
   }
@@ -1246,6 +1251,317 @@ const buildF16 = (detail: 0 | 1 | 2): BufferGeometry => {
   return surface.build();
 };
 
+const F15_SECTIONS: FuselageSection[] = [
+  { z: 10.3, width: 0.05, belly: 0.14, chine: 0.2, top: 0.3 },
+  { z: 9.8, width: 0.2, belly: 0.05, chine: 0.14, top: 0.32 },
+  { z: 9.1, width: 0.4, belly: -0.08, chine: 0.08, top: 0.4 },
+  { z: 8.3, width: 0.55, belly: -0.2, chine: 0.05, top: 0.5 },
+  { z: 7.4, width: 0.68, belly: -0.3, chine: 0.02, top: 0.6 },
+  { z: 6.4, width: 0.78, belly: -0.38, chine: 0.0, top: 0.68 },
+  { z: 5.3, width: 0.9, belly: -0.45, chine: 0.0, top: 0.74 },
+  { z: 4.2, width: 1.02, belly: -0.5, chine: 0.0, top: 0.78 },
+  { z: 3.0, width: 1.1, belly: -0.55, chine: 0.0, top: 0.8 },
+  { z: 1.6, width: 1.14, belly: -0.56, chine: 0.0, top: 0.8 },
+  { z: 0.2, width: 1.14, belly: -0.56, chine: 0.0, top: 0.78 },
+  { z: -1.4, width: 1.1, belly: -0.54, chine: 0.0, top: 0.75 },
+  { z: -2.8, width: 1.04, belly: -0.5, chine: 0.0, top: 0.72 },
+  { z: -4.2, width: 1.0, belly: -0.46, chine: 0.0, top: 0.7 },
+  { z: -5.4, width: 1.08, belly: -0.42, chine: 0.0, top: 0.7 },
+  { z: -6.4, width: 1.18, belly: -0.4, chine: 0.0, top: 0.72 },
+  { z: -7.3, width: 1.2, belly: -0.38, chine: 0.0, top: 0.72 },
+  { z: -8.0, width: 1.1, belly: -0.34, chine: 0.0, top: 0.68 },
+];
+
+/**
+ * F-15C Eagle. Long pointed nose ahead of a single-seat canopy, big rectangular
+ * shoulder intake trunks, large swept wing, wide twin-engine rear fuselage with
+ * two exhausts, all-moving stabilators on boom mounts, and the two tall, almost
+ * upright tails the Eagle is recognised by.
+ */
+const buildF15 = (detail: 0 | 1 | 2): BufferGeometry => {
+  const surface = new Surface(6);
+  const hero = detail === 0;
+  const mid = detail === 1;
+  const stride = hero ? 1 : mid ? 3 : 5;
+  const radial = hero ? 16 : mid ? 12 : 10;
+  const sectionAt = (z: number): FuselageSection =>
+    F15_SECTIONS.reduce((best, item) =>
+      Math.abs(item.z - z) < Math.abs(best.z - z) ? item : best,
+    );
+  // Squarer exponents than the Viper: flat sides, flat belly, flat spine.
+  const boxy = (section: FuselageSection, points: number): V3[] =>
+    ovalRing(section, points, 0.62, 0.6);
+
+  /* --- fuselage ------------------------------------------------------- */
+  const sections = lerpSections(F15_SECTIONS, stride);
+  surface.loft(sections.map((section) => boxy(section, radial)), MAT.body, {
+    capStart: true,
+    vScale: 0.2,
+  });
+
+  if (hero) {
+    // Radome separation ring and longitudinal panel breaks along spine and belly.
+    const nose = sectionAt(8.9);
+    surface.decal([0, nose.top - 0.004, 8.9], nose.width * 1.6, 0.035, [0, 1, 0], MAT.panel);
+    for (const z of [5.0, 2.0, -1.0, -4.6]) {
+      const section = sectionAt(z);
+      surface.decal([0, section.top - 0.004, z], section.width * 1.7, 0.02, [0, 1, 0], MAT.panel);
+      surface.decal([0, section.belly + 0.004, z - 0.3], section.width * 1.5, 0.03, [0, -1, 0], MAT.panel);
+    }
+    // Speed brake on the spine between the tails, and the refuelling receptacle.
+    surface.decal([0, 0.73, -2.6], 0.66, 1.5, [0, 1, 0], MAT.panel);
+    surface.decal([-0.34, 0.75, 3.1], 0.3, 0.44, [0, 1, 0], MAT.panel);
+    // Gun bay fairing at the starboard wing root, with the muzzle port.
+    surface.decal([0.98, 0.06, 2.1], 0.34, 1.1, [0, 1, 0], MAT.panel);
+    surface.decal([1.02, 0.12, 2.72], 0.12, 0.2, [0.3, 1, 0], MAT.cavity);
+    // Formation light strips along the intake shoulders.
+    for (const side of [-1, 1]) {
+      surface.decal([side * 1.02, 0.5, 3.4], 0.05, 0.44, [0, 1, 0], MAT.accent);
+    }
+  }
+
+  /* --- large swept wing ------------------------------------------------ */
+  const wingStations = (): PanelStation[] => {
+    const all: PanelStation[] = [
+      { span: 0.62, lift: 0.02, le: 3.0, te: -3.4, thickness: 0.5 },
+      { span: 2.0, lift: 0.0, le: 1.5, te: -3.6, thickness: 0.32 },
+      { span: 3.6, lift: -0.02, le: -0.2, te: -3.9, thickness: 0.2 },
+      { span: 5.2, lift: -0.05, le: -1.9, te: -4.2, thickness: 0.11 },
+      { span: 6.3, lift: -0.08, le: -3.2, te: -4.4, thickness: 0.055 },
+      { span: 6.52, lift: -0.08, le: -3.42, te: -4.34, thickness: 0.02 },
+    ];
+    return hero ? all : mid ? [all[0], all[2], all[4], all[5]] : [all[0], all[4], all[5]];
+  };
+  for (const side of [-1, 1]) {
+    const stations = wingStations();
+    addPanel(
+      surface,
+      stations,
+      MAT.body,
+      side === 1 ? (point) => point : (point) => [-point[0], point[1], point[2]],
+    );
+  }
+
+  /* --- all-moving stabilators on the boom mounts ----------------------- */
+  for (const side of [-1, 1]) {
+    const all: PanelStation[] = [
+      { span: 0.5, lift: -0.04, le: -5.7, te: -8.9, thickness: 0.18 },
+      { span: 2.2, lift: -0.05, le: -6.5, te: -9.0, thickness: 0.12 },
+      { span: 4.2, lift: -0.06, le: -7.7, te: -9.0, thickness: 0.06 },
+    ];
+    const kept = hero ? all : [all[0], all[2]];
+    addPanel(
+      surface,
+      kept.map((station) => ({ ...station, span: station.span * side })),
+      MAT.panel,
+      (point) => point,
+    );
+  }
+
+  /* --- twin vertical tails --------------------------------------------- */
+  {
+    // The two tall, nearly upright fins carry the Eagle's silhouette, so every
+    // LOD keeps them.
+    const cant = (12 * Math.PI) / 180;
+    for (const side of [-1, 1]) {
+      const stations: PanelStation[] = [
+        { span: 0, lift: 0, le: -4.0, te: -8.55, thickness: 0.26 },
+        { span: 1.7, lift: 0, le: -4.9, te: -8.65, thickness: 0.16 },
+        { span: 3.3, lift: 0, le: -6.4, te: -8.5, thickness: 0.06 },
+      ];
+      const kept = hero ? stations : [stations[0], stations[2]];
+      addPanel(surface, kept, MAT.body, (point) => {
+        const height = point[0];
+        const thickness = point[1];
+        const lateral = thickness * Math.cos(cant) + height * Math.sin(cant);
+        const vertical = thickness * Math.sin(cant) + height * Math.cos(cant);
+        return [side * (0.92 + lateral), 0.64 + vertical, point[2]];
+      });
+    }
+  }
+
+  /* --- single-seat canopy ---------------------------------------------- */
+  const canopyStations: Array<{ z: number; width: number; base: number; top: number }> = hero
+    ? [
+        { z: 6.85, width: 0.12, base: 0.68, top: 0.8 },
+        { z: 6.5, width: 0.28, base: 0.7, top: 1.16 },
+        { z: 6.05, width: 0.42, base: 0.72, top: 1.44 },
+        { z: 5.5, width: 0.49, base: 0.74, top: 1.58 },
+        { z: 4.9, width: 0.5, base: 0.75, top: 1.6 },
+        { z: 4.3, width: 0.44, base: 0.76, top: 1.48 },
+        { z: 3.8, width: 0.3, base: 0.76, top: 1.2 },
+      ]
+    : [
+        { z: 6.85, width: 0.12, base: 0.68, top: 0.8 },
+        { z: 6.05, width: 0.42, base: 0.72, top: 1.44 },
+        { z: 4.9, width: 0.5, base: 0.75, top: 1.6 },
+        { z: 3.8, width: 0.3, base: 0.76, top: 1.2 },
+      ];
+  surface.loft(
+    canopyStations.map((station) =>
+      bubbleRing(station.z, station.width, station.base, station.top),
+    ),
+    MAT.glass,
+    { vScale: 0.9 },
+  );
+  // Dorsal fairing: the spine blends out of the rear of the canopy.
+  surface.loft(
+    [
+      bubbleRing(3.8, 0.3, 0.76, 1.2),
+      bubbleRing(3.2, 0.22, 0.75, 0.98),
+      bubbleRing(2.4, 0.14, 0.74, 0.86),
+      bubbleRing(1.4, 0.07, 0.73, 0.8),
+    ],
+    MAT.body,
+    { vScale: 0.5 },
+  );
+  if (hero) {
+    // Canopy sill rails and the windscreen bow.
+    for (const side of [-1, 1]) {
+      surface.quad(
+        [side * 0.5, 0.77, 6.6],
+        [side * 0.5, 0.78, 3.95],
+        [side * 0.54, 0.84, 3.95],
+        [side * 0.54, 0.83, 6.6],
+        [side, 0.2, 0],
+        [[0, 0], [0, 1], [1, 1], [1, 0]],
+        MAT.panel,
+      );
+    }
+    surface.quad(
+      [-0.24, 0.72, 6.62],
+      [0.24, 0.72, 6.62],
+      [0.18, 1.1, 6.36],
+      [-0.18, 1.1, 6.36],
+      [0, 0.6, 1],
+      [[0, 0], [1, 0], [1, 1], [0, 1]],
+      MAT.panel,
+    );
+  }
+
+  /* --- shoulder intake trunks ------------------------------------------ */
+  {
+    const ring = (
+      side: number,
+      z: number,
+      inner: number,
+      outer: number,
+      top: number,
+      bottom: number,
+    ): V3[] => [
+      [side * inner, top, z],
+      [side * outer, top, z - 0.1],
+      [side * outer, bottom, z - 0.1],
+      [side * inner, bottom, z],
+    ];
+    for (const side of [-1, 1] as const) {
+      const rings = hero
+        ? [
+            ring(side, 5.9, 0.7, 1.1, 0.62, -0.4),
+            ring(side, 5.2, 0.72, 1.34, 0.7, -0.47),
+            ring(side, 3.4, 0.78, 1.4, 0.7, -0.5),
+            ring(side, 1.4, 0.86, 1.3, 0.6, -0.48),
+            ring(side, -0.2, 0.94, 1.12, 0.44, -0.43),
+          ]
+        : mid
+          ? [
+              ring(side, 5.9, 0.7, 1.1, 0.62, -0.4),
+              ring(side, 5.2, 0.72, 1.34, 0.7, -0.47),
+              ring(side, 2.4, 0.82, 1.36, 0.66, -0.49),
+              ring(side, -0.2, 0.94, 1.12, 0.44, -0.43),
+            ]
+          : [
+              ring(side, 5.9, 0.7, 1.1, 0.62, -0.4),
+              ring(side, 1.4, 0.86, 1.3, 0.6, -0.48),
+            ];
+      surface.loft(rings, MAT.body, { capEnd: true, vScale: 0.5 });
+      // Dark intake throat, recessed just behind the lip.
+      surface.quad(
+        [side * 0.71, 0.61, 5.87],
+        [side * 1.09, 0.61, 5.87],
+        [side * 1.09, -0.39, 5.87],
+        [side * 0.71, -0.39, 5.87],
+        [0, 0, 1],
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        MAT.cavity,
+      );
+      if (hero) {
+        // Splitter-plate slot between the trunk and the fuselage side.
+        surface.decal([side * 0.7, 0.1, 2.6], 0.04, 2.6, [side, 0, 0], MAT.panel);
+      }
+    }
+  }
+
+  /* --- twin engine exhausts -------------------------------------------- */
+  for (const side of [-1, 1] as const) {
+    const centreX = side * 0.6;
+    const centreY = 0.06;
+    const points = hero ? 16 : 10;
+    const ring = (z: number, radius: number): V3[] => {
+      const ringPoints: V3[] = [];
+      for (let index = 0; index < points; index += 1) {
+        const angle = (index / points) * Math.PI * 2;
+        ringPoints.push([
+          centreX + Math.cos(angle) * radius,
+          centreY + Math.sin(angle) * radius,
+          z,
+        ]);
+      }
+      return ringPoints;
+    };
+    const rings = hero
+      ? [ring(-7.85, 0.44), ring(-8.3, 0.5), ring(-8.75, 0.5), ring(-9.0, 0.46)]
+      : [ring(-7.85, 0.44), ring(-9.0, 0.46)];
+    surface.loft(rings, MAT.metal, { vScale: 0.6 });
+    // Receding exhaust interior, darker than the nozzle shroud.
+    surface.loft([ring(-9.0, 0.4), ring(-8.5, 0.24)], MAT.cavity, {
+      capStart: true,
+      capEnd: true,
+    });
+    if (hero) {
+      // Exhaust petal divisions around each nozzle.
+      for (let index = 0; index < 16; index += 1) {
+        const angle = ((index + 0.5) / 16) * Math.PI * 2;
+        const x = Math.cos(angle);
+        const y = Math.sin(angle);
+        surface.quad(
+          [centreX + x * 0.445, centreY + y * 0.445, -7.9],
+          [centreX + x * 0.475, centreY + y * 0.475, -7.9],
+          [centreX + x * 0.475, centreY + y * 0.475, -8.98],
+          [centreX + x * 0.445, centreY + y * 0.445, -8.98],
+          norm([x, y, 0]),
+          [[0, 0], [1, 0], [1, 1], [0, 1]],
+          MAT.panel,
+        );
+      }
+    }
+  }
+
+  /* --- pitot probe and AoA vanes ---------------------------------------- */
+  if (hero) {
+    surface.loft(
+      [
+        [[0, 0.2, 10.3], [0.014, 0.2, 10.3], [0.014, 0.214, 10.3], [0, 0.214, 10.3]],
+        [[0, 0.205, 10.85], [0.005, 0.205, 10.85], [0.005, 0.21, 10.85], [0, 0.21, 10.85]],
+      ],
+      MAT.metal,
+    );
+    for (const side of [-1, 1]) {
+      surface.quad(
+        [side * 0.4, -0.02, 8.55],
+        [side * 0.45, -0.02, 8.5],
+        [side * 0.45, 0.0, 8.36],
+        [side * 0.4, 0.0, 8.4],
+        [side * 0.4, 0, 0.6],
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        MAT.metal,
+      );
+    }
+  }
+
+  return surface.build();
+};
+
 /* -------------------------------------------------------------------------
  * Materials
  * ---------------------------------------------------------------------- */
@@ -1456,7 +1772,13 @@ export const aircraftModel = (assetId: string): AircraftModel | null => {
   transform.multiply(new Matrix4().makeTranslation(0, lift, 0));
 
   const build =
-    asset.shape === 'f22' ? buildF22 : asset.shape === 'f16' ? buildF16 : buildF35;
+    asset.shape === 'f22'
+      ? buildF22
+      : asset.shape === 'f16'
+        ? buildF16
+        : asset.shape === 'f15'
+          ? buildF15
+          : buildF35;
   const lods: AircraftLodModel[] = ([0, 1, 2] as const).map((detail) => {
     const geometry = build(detail);
     geometry.applyMatrix4(transform);

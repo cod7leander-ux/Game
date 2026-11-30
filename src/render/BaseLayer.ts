@@ -289,17 +289,27 @@ export class BaseLayer {
       if (site.military) {
         // One parked example of every airframe the base's country fields.
         const airframes = airframesFor(site.countryId, 'air_fighter', displayAircraftId);
+        // The row is laid out from the longest airframe on the ramp, and the
+        // parked scale is capped so a four-type roster still fits the apron.
+        // Without this a longer newcomer (an Eagle beside a Raptor) would push
+        // its nose through the aircraft parked next to it.
+        const widest = Math.max(
+          0.001,
+          ...airframes.map((assetId) => aircraftModel(assetId)?.asset.length ?? 0),
+        );
+        const parkedScale = Math.min(0.26, 0.026 / (widest * (airframes.length + 0.4)));
+        const pitch = widest * parkedScale * 1.3;
         airframes.forEach((airframe, slot) => {
           const parked = this.ensureParked(airframe, military * 3);
           if (!parked) return;
           const parkedIndex = parkedCounts.get(airframe) ?? 0;
           parkedCounts.set(airframe, parkedIndex + 1);
           this.frameAt(site.lon, site.lat, site.relief, site.angle);
-          this.dummy.translateX((slot - (airframes.length - 1) / 2) * 0.0048);
+          this.dummy.translateX((slot - (airframes.length - 1) / 2) * pitch);
           this.dummy.translateZ(0.0016);
           this.dummy.translateY(0.0002);
           this.dummy.rotateY(Math.PI / 2 + (slot % 2 === 0 ? 0.12 : -0.1));
-          this.dummy.scale.setScalar(0.26);
+          this.dummy.scale.setScalar(parkedScale);
           this.dummy.updateMatrix();
           parked.setMatrixAt(parkedIndex, this.dummy.matrix);
           parked.count = Math.min(military * 3, Math.max(parked.count, parkedIndex + 1));
