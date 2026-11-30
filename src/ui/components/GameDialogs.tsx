@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../state/appStore';
 import { useSettingsStore, type GraphicsSetting } from '../../state/settingsStore';
 import { GAME } from '../../core/config';
+import { buildStamp } from '../../core/buildInfo';
 import { COUNTRY_BY_ID } from '../../data/countries';
 import { LOCALES, localize, type LocaleCode } from '../../i18n/types';
 import type { MessageKey } from '../../i18n/locales/en';
@@ -245,6 +246,7 @@ function SettingsContent() {
         <h3>{tr('settings.about')}</h3>
         <p>{tr('settings.aboutBody')}</p>
         <span className="muted">{tr('app.version', { version: GAME.version })}</span>
+        <span className="muted">{tr('app.build', { build: buildStamp() })}</span>
       </section>
     </div>
   );

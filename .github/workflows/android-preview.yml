@@ -1,0 +1,255 @@
+name: Android Preview
+
+# Produces an installable debug APK of the complete game for every push to main
+# that touches game source, build config or the Android shell. Manual runs are
+# also supported. A commit message may carry `country-complete:USA` (or RUSSIA,
+# CHINA, ...) to label the APK; the label never changes the contents, which are
+# always the entire game at that commit.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - 'capacitor.config.json'
+      - 'scripts/**'
+      - 'android/**'
+      - 'resources/**'
+      - '.github/workflows/android-preview.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - 'capacitor.config.json'
+      - 'scripts/**'
+      - 'android/**'
+      - 'resources/**'
+      - '.github/workflows/android-preview.yml'
+  workflow_dispatch:
+    inputs:
+      label:
+        description: 'Optional APK label (e.g. USA, RUSSIA, CHINA). Leave empty to read `country-complete:` markers from the commit message.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: 'Worldfront: Modern Warfare'
+  GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx2g -Dorg.gradle.daemon=false'
+
+jobs:
+  apk:
+    name: Build installable debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 21 (required by the Capacitor Android Gradle project)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Resolve build metadata and APK label
+        id: meta
+        env:
+          DISPATCH_LABEL: ${{ github.event.inputs.label }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          # `country-complete:USA` markers only label the artifact: contents stay complete.
+          MARKERS="$(git log -1 --pretty=%B | grep -oiE 'country-complete:[A-Za-z0-9_-]+' | sed 's/.*://' | tr '[:lower:]' '[:upper:]' | sort -u | paste -sd'+' - || true)"
+          LABEL="${DISPATCH_LABEL:-$MARKERS}"
+          if [ -z "$LABEL" ]; then
+            LABEL="FULL"
+            APK_SUFFIX=""
+          else
+            LABEL="$(printf '%s' "$LABEL" | tr -d ' ' | tr '[:lower:]' '[:upper:]')"
+            APK_SUFFIX="-$LABEL"
+          fi
+
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$DATE" >> "$GITHUB_OUTPUT"
+          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Worldfront-Modern-Warfare-Preview${APK_SUFFIX}-${SHORT_SHA}.apk" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=Worldfront-Modern-Warfare-Android-${LABEL}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_name=0.7.0-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo ""
+            echo "## Android preview build"
+            echo ""
+            echo "- Commit: \`${SHA}\`"
+            echo "- Build date: \`${DATE}\`"
+            echo "- Label: \`${LABEL}\`"
+            echo "- Artifact: \`Worldfront-Modern-Warfare-Android-${LABEL}-${SHORT_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run the complete test suite
+        run: npm test
+
+      - name: Production web build
+        env:
+          VITE_BUILD_COMMIT: ${{ steps.meta.outputs.sha }}
+          VITE_BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+          VITE_BUILD_CHANNEL: Android Preview
+        run: npm run build
+
+      - name: Verify web build output
+        run: |
+          set -euo pipefail
+          test -f dist/index.html
+          test -d dist/assets
+          echo "dist/ size: $(du -sh dist | cut -f1)"
+          echo "dist/ files: $(find dist -type f | wc -l)"
+          grep -rl "${{ steps.meta.outputs.sha }}" dist/assets
+          echo "Build stamp present in the bundle: ${{ steps.meta.outputs.short_sha }}"
+
+      - name: Capacitor CLI version
+        run: npx cap --version
+
+      - name: Sync web build into the Android project
+        run: npx cap sync android
+
+      - name: Verify synced Android assets
+        run: |
+          set -euo pipefail
+          test -f android/app/src/main/assets/public/index.html
+          test -d android/app/src/main/assets/public/assets
+          test -f android/app/src/main/assets/capacitor.config.json
+          echo "Synced web assets: $(du -sh android/app/src/main/assets/public | cut -f1)"
+
+      - name: Set up Android SDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK: $SDK_ROOT"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -path '*/cmdline-tools/*/bin/sdkmanager' -type f | head -n 1)"
+          fi
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "$SDK_ROOT" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace \
+            -PappVersionName="${{ steps.meta.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.meta.outputs.version_code }}"
+
+      - name: Verify and prepare APK
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          ARTIFACT_NAME: ${{ steps.meta.outputs.artifact_name }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          RAW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "::error::Gradle finished but $RAW_APK does not exist"
+            find android -name '*.apk' -print || true
+            exit 1
+          fi
+
+          SIZE_BYTES=$(stat -c%s "$RAW_APK")
+          SIZE_MB=$(awk -v b="$SIZE_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')
+          MIN_BYTES=1048576  # a real APK bundling the game is many MB
+          if [ "$SIZE_BYTES" -lt "$MIN_BYTES" ]; then
+            echo "::error::APK is suspiciously small ($SIZE_BYTES bytes); the web assets were probably not bundled"
+            exit 1
+          fi
+
+          # The APK must contain the complete web game and the build stamp.
+          # Plain grep (not -q) reads to EOF, so unzip never dies of SIGPIPE
+          # under `pipefail`.
+          unzip -l "$RAW_APK" | grep -c 'assets/public/index.html'
+          unzip -l "$RAW_APK" | grep -c 'assets/public/assets/'
+          unzip -p "$RAW_APK" assets/public/assets/*.js | grep -c "$SHORT_SHA"
+
+          mkdir -p artifacts
+          cp "$RAW_APK" "artifacts/$APK_NAME"
+          APK="artifacts/$APK_NAME"
+          echo "APK path: $(pwd)/$APK"
+          echo "APK size: $SIZE_BYTES bytes (${SIZE_MB} MB)"
+          echo "APK sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+
+          {
+            echo ""
+            echo "### APK"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| File | \`$APK_NAME\` |"
+            echo "| Path | \`$(pwd)/$APK\` |"
+            echo "| Size | ${SIZE_MB} MB (${SIZE_BYTES} bytes) |"
+            echo "| Artifact | \`$ARTIFACT_NAME\` |"
+            echo "| Contents | complete game (index.html + assets + build stamp) |"
+            echo ""
+            echo "Download the APK from the **Artifacts** section at the bottom of this run page, then install it on Android (allow installs from unknown sources)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Upload web build for debugging
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Worldfront-Modern-Warfare-Web-Build-Failure-${{ steps.meta.outputs.short_sha }}
+          path: |
+            dist
+            android/app/build/outputs/logs
+          if-no-files-found: ignore
+          retention-days: 7

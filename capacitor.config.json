@@ -1,0 +1,14 @@
+{
+  "appId": "com.worldfront.modernwarfare",
+  "appName": "Worldfront: Modern Warfare",
+  "webDir": "dist",
+  "backgroundColor": "#070b12",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

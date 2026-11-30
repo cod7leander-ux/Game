@@ -5,6 +5,7 @@ export const fa: Messages = {
   'app.name': 'فرمانروایی زمین',
   'app.tagline': 'راهبرد بزرگ بر زمینی زنده',
   'app.version': 'نسخه {version} · آفلاین',
+  'app.build': 'ساخت {build}',
 
   'menu.newGame': 'کارزار جدید',
   'menu.continue': 'ادامه کارزار',

@@ -4,6 +4,7 @@ export const en = {
   'app.name': 'Terra Dominion',
   'app.tagline': 'Grand strategy on a living Earth',
   'app.version': 'Build {version} · Offline',
+  'app.build': 'Build {build}',
 
   'menu.newGame': 'New Campaign',
   'menu.continue': 'Resume Campaign',
