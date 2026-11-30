@@ -26,6 +26,7 @@ import { researchOutput } from '../gameplay/research/ResearchSystem';
 import { dailyUpkeep } from '../gameplay/military/upkeep';
 import { armyPower, armyUnits } from '../gameplay/military/armies';
 import { tacticalProfileOrFallback, weaponsOf } from '../data/tacticalProfiles';
+import { airframeFor } from '../render/assets/aircraftAssets';
 import type { TacticalBattle } from '../gameplay/tactical/TacticalBattle';
 import { DIRECT, GAME, TACTICAL } from '../core/config';
 import { getWeapon } from '../data/weapons';
@@ -977,7 +978,7 @@ const buildMapUnits = (
           armyId: army.id,
           countryId: country.id,
           controllable: own,
-          assetId: profile.assetId,
+          assetId: airframeFor(country.id, unitId, profile.assetId),
         });
       });
     });
@@ -1108,7 +1109,8 @@ const buildBattleUnits = (
       selected: unit.id === selectedUnitId,
       selectable: true,
       scale: TACTICAL.battleTokenScale,
-      assetId: profile.assetId,
+      countryId: unit.countryId,
+      assetId: airframeFor(unit.countryId, unit.unitId, profile.assetId),
     });
   }
   return tokens;
@@ -1224,7 +1226,7 @@ const buildDirectView = (
       armyId: entity.armyId,
       countryId: entity.countryId,
       controllable: true,
-      assetId: entity.profile.assetId,
+      assetId: airframeFor(entity.countryId, entity.unitId, entity.profile.assetId),
     },
     ...state.contacts.map(
       (contact): UnitTokenView => ({
@@ -1245,7 +1247,7 @@ const buildDirectView = (
         armyId: contact.armyId,
         countryId: contact.countryId,
         controllable: false,
-        assetId: tacticalProfileOrFallback(contact.unitId).assetId,
+        assetId: airframeFor(contact.countryId, contact.unitId, tacticalProfileOrFallback(contact.unitId).assetId),
       }),
     ),
   ];

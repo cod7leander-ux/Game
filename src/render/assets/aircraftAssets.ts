@@ -12,7 +12,7 @@
  * swaps the geometry without any gameplay change.
  */
 
-export type AircraftShape = 'f35' | 'fighter' | 'delta' | 'heavy';
+export type AircraftShape = 'f35' | 'f22' | 'fighter' | 'delta' | 'heavy';
 
 export interface AircraftPalette {
   /** Main skin, panel and glass colours as CSS hex. */
@@ -59,6 +59,16 @@ const F35_PALETTE: AircraftPalette = {
   cavity: '#14171a',
 };
 
+const F22_PALETTE: AircraftPalette = {
+  body: '#5b6169',
+  panel: '#4a5058',
+  accent: '#9aa2ab',
+  // The Raptor's canopy carries a warm gold coating.
+  glass: '#3b3626',
+  metal: '#43454a',
+  cavity: '#141719',
+};
+
 const registry = new Map<string, AircraftAsset>();
 
 export const registerAircraftAsset = (asset: AircraftAsset): AircraftAsset => {
@@ -85,9 +95,49 @@ export const F35_ASSET = registerAircraftAsset({
 });
 
 /**
- * Airframe shown parked on military ramps for close inspection. Per-base
- * airframe assignment is a later data change; the asset system does not care
- * which id is used here.
+ * The F-22A Raptor: 18.9 m long, 13.6 m span, twin canted tails and twin
+ * engines. Same scene-unit scale per metre as the F-35, so the two airframes
+ * keep their real-world size relationship in the world.
+ */
+export const F22_ASSET = registerAircraftAsset({
+  assetId: 'aircraft:f22',
+  name: 'F-22A Raptor',
+  real: { length: 18.92, span: 13.56, height: 5.08 },
+  length: 0.0313,
+  shape: 'f22',
+  palette: F22_PALETTE,
+  modelUrl: null,
+  materialId: 'mat.aircraft.f22',
+  lodDistance: { hero: 0.16, mid: 0.48 },
+});
+
+/**
+ * Country airframe roster: which registered airframe a country fields for a
+ * given unit slot. This is look-up data only — cost, stats, weapons and
+ * handling stay in the unit catalogue, so swapping an airframe never changes
+ * gameplay or balance.
+ *
+ * Any country without an entry keeps the tactical profile's airframe.
+ */
+const COUNTRY_AIRFRAMES: Record<string, Record<string, string>> = {
+  USA: { air_fighter: F22_ASSET.assetId },
+};
+
+/**
+ * Resolves the airframe a country fields for a unit slot, falling back to the
+ * profile default. Returns undefined when nothing is registered, which keeps
+ * the renderer on the generic archetype silhouette.
+ */
+export const airframeFor = (
+  countryId: string | null | undefined,
+  unitId: string,
+  fallback: string | null | undefined,
+): string | undefined =>
+  (countryId ? COUNTRY_AIRFRAMES[countryId]?.[unitId] : undefined) ?? fallback ?? undefined;
+
+/**
+ * Airframe shown parked on military ramps for close inspection. Bases follow
+ * their country's roster entry and fall back to this one.
  */
 export const displayAircraftId = F35_ASSET.assetId;
 
