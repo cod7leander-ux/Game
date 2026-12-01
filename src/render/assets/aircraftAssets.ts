@@ -12,7 +12,7 @@
  * swaps the geometry without any gameplay change.
  */
 
-export type AircraftShape = 'f35' | 'f22' | 'f16' | 'f15' | 'fighter' | 'delta' | 'heavy';
+export type AircraftShape = 'f35' | 'f22' | 'f16' | 'f15' | 'su35' | 'fighter' | 'delta' | 'heavy';
 
 /**
  * Surface treatment: `panel` is the bold faceted RAM patchwork used by the
@@ -99,6 +99,17 @@ const F15_PALETTE: AircraftPalette = {
   cavity: '#0f1315',
 };
 
+const SU35_PALETTE: AircraftPalette = {
+  // Modern Russian fighter greys: a cooler, darker scheme than the USAF ghost
+  // greys, with the painted aerodynamic panels sitting a shade below the skin.
+  body: '#5f676f',
+  panel: '#4d545c',
+  accent: '#99a2ab',
+  glass: '#1d2529',
+  metal: '#4a4d52',
+  cavity: '#101315',
+};
+
 const registry = new Map<string, AircraftAsset>();
 
 export const registerAircraftAsset = (asset: AircraftAsset): AircraftAsset => {
@@ -178,6 +189,24 @@ export const F15_ASSET = registerAircraftAsset({
 });
 
 /**
+ * The Su-35S Flanker-E: 21.9 m long, 15.3 m span, the big blended Flanker wing,
+ * twin widely spaced engine nacelles and twin canted tails. Same scene-unit
+ * scale per metre as the other airframes.
+ */
+export const SU35_ASSET = registerAircraftAsset({
+  assetId: 'aircraft:su35',
+  name: 'Su-35S Flanker-E',
+  real: { length: 21.9, span: 15.3, height: 5.9 },
+  length: 0.0362,
+  shape: 'su35',
+  palette: SU35_PALETTE,
+  surface: 'smooth',
+  modelUrl: null,
+  materialId: 'mat.aircraft.su35',
+  lodDistance: { hero: 0.185, mid: 0.56 },
+});
+
+/**
  * Country airframe roster: the registered airframes a country fields for a unit
  * slot, in preference order. This is look-up data only — cost, stats, weapons
  * and handling stay in the unit catalogue, so swapping an airframe never
@@ -191,6 +220,11 @@ export const F15_ASSET = registerAircraftAsset({
 const COUNTRY_AIRFRAMES: Record<string, Record<string, readonly string[]>> = {
   USA: {
     air_fighter: [F22_ASSET.assetId, F15_ASSET.assetId, F16_ASSET.assetId, F35_ASSET.assetId],
+  },
+  // Russia's fighter fleet is the Flanker line; the Su-35S is the only Russian
+  // airframe registered so far, and further Flankers slot in ahead of it here.
+  RUS: {
+    air_fighter: [SU35_ASSET.assetId],
   },
 };
 

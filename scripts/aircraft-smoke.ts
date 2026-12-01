@@ -3,6 +3,7 @@ import {
   F16_ASSET,
   F22_ASSET,
   F35_ASSET,
+  SU35_ASSET,
   airframeFor,
   airframesFor,
   aircraftAssets,
@@ -42,7 +43,7 @@ const extent = (geometry: BufferGeometry, axis: 'x' | 'y' | 'z'): number => {
 
 log('aircraft — registry');
 const registered = aircraftAssets();
-for (const asset of [F35_ASSET, F22_ASSET, F16_ASSET, F15_ASSET]) {
+for (const asset of [F35_ASSET, F22_ASSET, F16_ASSET, F15_ASSET, SU35_ASSET]) {
   assert(registered.includes(asset), `${asset.assetId} is registered`);
   assert(resolveAircraftAsset(asset.assetId) === asset, `${asset.assetId} resolves to itself`);
   assert(asset.modelUrl === null, `${asset.assetId} uses the procedural builder`);
@@ -91,8 +92,41 @@ assert(
   'per-army selection is deterministic',
 );
 
+log('aircraft — Su-35S Flanker-E');
+assert(SU35_ASSET.assetId === 'aircraft:su35', 'the Flanker is registered as aircraft:su35');
+assert(SU35_ASSET.name === 'Su-35S Flanker-E', 'the Flanker is the Su-35S variant');
+assert(
+  SU35_ASSET.real.length === 21.9 &&
+    SU35_ASSET.real.span === 15.3 &&
+    SU35_ASSET.real.height === 5.9,
+  'the Flanker carries its real dimensions (21.9 x 15.3 x 5.9 m)',
+);
+assert(SU35_ASSET.shape === 'su35', 'the Flanker selects its own geometry builder');
+assert(SU35_ASSET.surface === 'smooth', 'the Flanker uses the conventional painted finish');
+assert(SU35_ASSET.modelUrl === null, 'the Flanker stays procedural for now');
+
+log('aircraft — Russia roster');
+const russianRoster = airframesFor('RUS', 'air_fighter', 'aircraft:f35');
+assert(russianRoster.length === 1, 'the Russian fighter roster holds one airframe so far');
+assert(russianRoster[0] === SU35_ASSET.assetId, 'the Russian roster resolves the Su-35S');
+assert(
+  !russianRoster.includes(F35_ASSET.assetId),
+  'the Russian roster does not fall back to a USAF airframe',
+);
+const russianPicks = [0, 1, 2, 3].map((variant) =>
+  airframeFor('RUS', 'air_fighter', 'aircraft:f35', variant),
+);
+assert(
+  russianPicks.every((assetId) => assetId === SU35_ASSET.assetId),
+  'Russian per-army selection is deterministic',
+);
+assert(
+  airframesFor('USA', 'air_fighter', 'aircraft:f35').length === 4,
+  'the Russian roster did not disturb the USA roster',
+);
+
 log('aircraft — models and LODs');
-for (const asset of [F35_ASSET, F22_ASSET, F16_ASSET, F15_ASSET]) {
+for (const asset of [F35_ASSET, F22_ASSET, F16_ASSET, F15_ASSET, SU35_ASSET]) {
   const model = aircraftModel(asset.assetId);
   if (!model) {
     assert(false, `${asset.assetId} builds a model`);
@@ -171,6 +205,66 @@ log('aircraft — Eagle silhouette');
   }
 }
 
+log('aircraft — Flanker silhouette');
+{
+  const model = aircraftModel(SU35_ASSET.assetId);
+  if (!model) throw new Error('No Su-35 model');
+  const hero = model.lods[0];
+  hero.geometry.computeBoundingBox();
+  const box = hero.geometry.boundingBox;
+  if (!box) throw new Error('No Su-35 bounding box');
+  const scale = SU35_ASSET.length / SU35_ASSET.real.length;
+  assert(
+    box.max.y > box.min.y + 3.3 * scale,
+    'the Flanker twin tails stand above the canopy',
+  );
+  const spanToLength = extent(hero.geometry, 'x') / extent(hero.geometry, 'z');
+  assert(
+    spanToLength > 0.66 && spanToLength < 0.72,
+    'the Flanker wingspan reads as a Su-35, not an Eagle or Raptor',
+  );
+  // The Flanker is visibly longer and broader than the Viper at the same scale.
+  const viper = aircraftModel(F16_ASSET.assetId)?.lods[0];
+  if (viper) {
+    viper.geometry.computeBoundingBox();
+    assert(
+      extent(hero.geometry, 'z') > extent(viper.geometry, 'z') &&
+        extent(hero.geometry, 'x') > extent(viper.geometry, 'x'),
+      'the Su-35 is larger than the F-16 in scene units',
+    );
+  }
+
+  // Twin tails and twin engines must survive into every LOD, including the far
+  // silhouette: both sides of the airframe have to carry geometry high aft and
+  // geometry aft-most either side of the centreline.
+  for (const [index, lod] of model.lods.entries()) {
+    lod.geometry.computeBoundingBox();
+    const bounds = lod.geometry.boundingBox;
+    if (!bounds) throw new Error(`No Su-35 LOD ${index} bounding box`);
+    const positions = lod.geometry.getAttribute('position');
+    let tailPort = false;
+    let tailStarboard = false;
+    let enginePort = false;
+    let engineStarboard = false;
+    for (let vertex = 0; vertex < positions.count; vertex += 1) {
+      const x = positions.getX(vertex);
+      const y = positions.getY(vertex);
+      const z = positions.getZ(vertex);
+      if (y > bounds.min.y + 2.4 * scale) {
+        if (x > 0.3 * scale) tailStarboard = true;
+        if (x < -0.3 * scale) tailPort = true;
+      }
+      if (z < bounds.min.z + 0.9 * scale) {
+        if (x > 0.5 * scale) engineStarboard = true;
+        if (x < -0.5 * scale) enginePort = true;
+      }
+    }
+    const label = index === 0 ? 'hero' : index === 1 ? 'mid' : 'low';
+    assert(tailPort && tailStarboard, `the Su-35 ${label} LOD keeps both canted tails`);
+    assert(enginePort && engineStarboard, `the Su-35 ${label} LOD keeps both exhausts`);
+  }
+}
+
 if (failures.length > 0) {
   // eslint-disable-next-line no-console
   console.error(`\naircraft-smoke: ${failures.length} failure(s) out of ${checks} checks`);
@@ -179,4 +273,4 @@ if (failures.length > 0) {
 }
 
 // eslint-disable-next-line no-console
-console.log(`✓ aircraft-smoke: ${checks} checks passed (F-35, F-22, F-16, F-15 registry, roster and LODs)`);
+console.log(`✓ aircraft-smoke: ${checks} checks passed (F-35, F-22, F-16, F-15, Su-35 registry, rosters and LODs)`);
