@@ -12,7 +12,16 @@
  * swaps the geometry without any gameplay change.
  */
 
-export type AircraftShape = 'f35' | 'f22' | 'f16' | 'f15' | 'su35' | 'fighter' | 'delta' | 'heavy';
+export type AircraftShape =
+  | 'f35'
+  | 'f22'
+  | 'f16'
+  | 'f15'
+  | 'su35'
+  | 'j20'
+  | 'fighter'
+  | 'delta'
+  | 'heavy';
 
 /**
  * Surface treatment: `panel` is the bold faceted RAM patchwork used by the
@@ -108,6 +117,17 @@ const SU35_PALETTE: AircraftPalette = {
   glass: '#1d2529',
   metal: '#4a4d52',
   cavity: '#101315',
+};
+
+const J20_PALETTE: AircraftPalette = {
+  // PLAAF stealth greys: darker and cooler than the USAF ghost greys, with the
+  // RAM panels only a shade below the skin so the faceting carries the shape.
+  body: '#565c63',
+  panel: '#464c53',
+  accent: '#97a0a9',
+  glass: '#0e161b',
+  metal: '#43474c',
+  cavity: '#0d1013',
 };
 
 const registry = new Map<string, AircraftAsset>();
@@ -207,6 +227,24 @@ export const SU35_ASSET = registerAircraftAsset({
 });
 
 /**
+ * The Chengdu J-20 Mighty Dragon: 20.4 m long, 13.5 m span, the long chined
+ * stealth forebody with its big forward canards, delta wing, twin nacelles and
+ * twin canted all-moving fins. Same scene-unit scale per metre as the rest of
+ * the fleet.
+ */
+export const J20_ASSET = registerAircraftAsset({
+  assetId: 'aircraft:j20',
+  name: 'Chengdu J-20 Mighty Dragon',
+  real: { length: 20.4, span: 13.5, height: 4.45 },
+  length: 0.0337,
+  shape: 'j20',
+  palette: J20_PALETTE,
+  modelUrl: null,
+  materialId: 'mat.aircraft.j20',
+  lodDistance: { hero: 0.17, mid: 0.52 },
+});
+
+/**
  * Country airframe roster: the registered airframes a country fields for a unit
  * slot, in preference order. This is look-up data only — cost, stats, weapons
  * and handling stay in the unit catalogue, so swapping an airframe never
@@ -225,6 +263,11 @@ const COUNTRY_AIRFRAMES: Record<string, Record<string, readonly string[]>> = {
   // airframe registered so far, and further Flankers slot in ahead of it here.
   RUS: {
     air_fighter: [SU35_ASSET.assetId],
+  },
+  // China's fighter fleet is the Chengdu line; the J-20 is the first PLAAF
+  // airframe registered, and further Chinese types slot in behind it here.
+  CHN: {
+    air_fighter: [J20_ASSET.assetId],
   },
 };
 

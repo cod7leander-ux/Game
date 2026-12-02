@@ -1966,6 +1966,400 @@ const mulberry = (seed: number): (() => number) => {
  * airframe; browsers only — the Node test environment falls back to flat
  * materials, which is fine because it never renders.
  */
+const J20_SECTIONS: FuselageSection[] = [
+  { z: 10.2, width: 0.035, belly: 0.0, chine: 0.03, top: 0.07 },
+  { z: 9.8, width: 0.13, belly: -0.03, chine: 0.0, top: 0.13 },
+  { z: 9.3, width: 0.26, belly: -0.09, chine: 0.0, top: 0.21 },
+  { z: 8.7, width: 0.42, belly: -0.16, chine: 0.0, top: 0.3 },
+  { z: 8.1, width: 0.58, belly: -0.24, chine: 0.0, top: 0.38 },
+  { z: 7.5, width: 0.74, belly: -0.32, chine: 0.0, top: 0.46 },
+  { z: 6.9, width: 0.9, belly: -0.39, chine: 0.0, top: 0.53 },
+  { z: 6.3, width: 1.05, belly: -0.46, chine: 0.01, top: 0.6 },
+  { z: 5.6, width: 1.2, belly: -0.53, chine: 0.02, top: 0.67 },
+  { z: 4.8, width: 1.34, belly: -0.59, chine: 0.03, top: 0.73 },
+  { z: 4.0, width: 1.45, belly: -0.64, chine: 0.04, top: 0.78 },
+  { z: 3.2, width: 1.53, belly: -0.68, chine: 0.05, top: 0.82 },
+  { z: 2.4, width: 1.58, belly: -0.7, chine: 0.05, top: 0.85 },
+  { z: 1.5, width: 1.6, belly: -0.71, chine: 0.05, top: 0.87 },
+  { z: 0.6, width: 1.6, belly: -0.72, chine: 0.04, top: 0.88 },
+  { z: -0.4, width: 1.6, belly: -0.72, chine: 0.03, top: 0.88 },
+  { z: -1.4, width: 1.59, belly: -0.71, chine: 0.02, top: 0.88 },
+  { z: -2.4, width: 1.58, belly: -0.7, chine: 0.01, top: 0.87 },
+  { z: -3.4, width: 1.56, belly: -0.68, chine: 0.0, top: 0.86 },
+  { z: -4.4, width: 1.54, belly: -0.65, chine: 0.0, top: 0.84 },
+  { z: -5.4, width: 1.52, belly: -0.61, chine: 0.0, top: 0.82 },
+  { z: -6.6, width: 1.5, belly: -0.56, chine: 0.0, top: 0.78 },
+  { z: -7.8, width: 1.46, belly: -0.5, chine: 0.0, top: 0.73 },
+  { z: -9.0, width: 1.38, belly: -0.44, chine: 0.0, top: 0.67 },
+  { z: -9.8, width: 1.28, belly: -0.4, chine: 0.0, top: 0.61 },
+];
+
+/**
+ * Chengdu J-20 Mighty Dragon. Long pointed radome ahead of a faceted, heavily
+ * chined forebody, the canopy set well forward, large canards on the intake
+ * shoulders, a broad delta wing blending into the chines, twin caret side
+ * intakes with dark throats, twin engine nacelles under the rear fuselage with
+ * two nozzles, small ventral strakes and the two outward-canted all-moving
+ * fins that, with the canards, make the aircraft unmistakable.
+ */
+const buildJ20 = (detail: 0 | 1 | 2): BufferGeometry => {
+  const surface = new Surface(6);
+  const hero = detail === 0;
+  const mid = detail === 1;
+  const stride = hero ? 1 : mid ? 3 : 5;
+  const sectionAt = (z: number): FuselageSection =>
+    J20_SECTIONS.reduce((best, item) =>
+      Math.abs(item.z - z) < Math.abs(best.z - z) ? item : best,
+    );
+
+  /* --- fuselage: flat belly, hard chines, faceted spine ---------------- */
+  const sections = lerpSections(J20_SECTIONS, stride);
+  surface.loft(sections.map(sectionRing), MAT.body, { capStart: true, vScale: 0.22 });
+
+  if (hero) {
+    // Radome joint, then the spine and belly structural seams.
+    const nose = sectionAt(9.55);
+    surface.decal([0, nose.top - 0.004, 9.55], nose.width * 1.4, 0.03, [0, 1, 0], MAT.panel);
+    for (const z of [8.2, 6.2, 3.9, 1.4, -1.4, -4.2, -6.8]) {
+      const section = sectionAt(z);
+      surface.decal([0, section.top - 0.004, z], section.width * 1.4, 0.025, [0, 1, 0], MAT.panel);
+      surface.decal([0, section.belly + 0.004, z - 0.3], section.width * 1.2, 0.03, [0, -1, 0], MAT.panel);
+    }
+    // Weapon-bay door outlines on the flat belly: one long main bay and the two
+    // side bays either side of it.
+    surface.decal([0, -0.712, 1.1], 1.3, 2.8, [0, -1, 0], MAT.panel);
+    for (const side of [-1, 1]) {
+      surface.decal([side * 0.82, -0.7, 2.0], 0.34, 1.9, [0, -1, 0], MAT.panel);
+    }
+    // Chine seam along the full length of the forebody.
+    for (const side of [-1, 1]) {
+      for (const z of [8.4, 6.6, 5.4]) {
+        const section = sectionAt(z);
+        surface.decal([side * (section.width + 0.002), section.chine, z], 0.02, 1.3, [side, 0, 0], MAT.panel);
+      }
+    }
+    // Flush refuelling socket on the port shoulder.
+    surface.decal([-0.72, 0.44, 7.3], 0.09, 0.22, [0, 1, 0], MAT.metal);
+  }
+
+  /* --- forward canards -------------------------------------------------- */
+  for (const side of [-1, 1]) {
+    const all: PanelStation[] = [
+      { span: 0.6, lift: 0.06, le: 7.85, te: 6.35, thickness: 0.12 },
+      { span: 1.9, lift: 0.12, le: 7.3, te: 6.18, thickness: 0.07 },
+      { span: 3.2, lift: 0.16, le: 6.4, te: 5.98, thickness: 0.03 },
+    ];
+    const kept = hero ? all : [all[0], all[2]];
+    addPanel(
+      surface,
+      kept.map((station) => ({ ...station, span: station.span * side })),
+      MAT.panel,
+      (point) => point,
+    );
+    if (hero) {
+      // Canard pivot fairing and hinge line at the root.
+      surface.decal([side * 0.88, 0.215, 7.0], 0.18, 0.56, [0, 1, 0], MAT.metal);
+    }
+  }
+
+  /* --- large delta wing blending into the chines ------------------------ */
+  for (const side of [-1, 1]) {
+    const all: PanelStation[] = [
+      { span: 0.5, lift: 0.0, le: 5.05, te: -5.15, thickness: 0.62 },
+      { span: 1.5, lift: 0.01, le: 4.2, te: -5.1, thickness: 0.48 },
+      { span: 2.6, lift: 0.0, le: 3.15, te: -5.0, thickness: 0.32 },
+      { span: 4.2, lift: -0.02, le: 1.15, te: -4.8, thickness: 0.17 },
+      { span: 5.6, lift: -0.04, le: -0.85, te: -4.55, thickness: 0.09 },
+      { span: 6.55, lift: -0.06, le: -2.3, te: -4.25, thickness: 0.05 },
+      { span: 6.75, lift: -0.07, le: -2.6, te: -4.1, thickness: 0.02 },
+    ];
+    const kept = hero ? all : mid ? [all[0], all[2], all[4], all[6]] : [all[0], all[4], all[6]];
+    addPanel(
+      surface,
+      kept.map((station) => ({ ...station, span: station.span * side })),
+      MAT.body,
+      (point) => point,
+    );
+    if (hero) {
+      // Flap and aileron hinge lines on the wing upper surface.
+      surface.decal([side * 3.3, 0.14, -3.9], 0.035, 1.5, [0, 1, 0], MAT.panel, side * 0.62);
+      surface.decal([side * 5.15, 0.02, -4.1], 0.03, 1.1, [0, 1, 0], MAT.panel, side * 0.66);
+      // Wing-root leading-edge seam following the chine blend.
+      surface.decal([side * 2.2, 0.2, 1.6], 0.03, 2.4, [0, 1, 0], MAT.panel, side * 1.05);
+    }
+  }
+
+  /* --- all-moving horizontal stabilators between the fins ---------------- */
+  for (const side of [-1, 1]) {
+    const stations: PanelStation[] = [
+      { span: 0.7, lift: 0.0, le: -7.0, te: -9.5, thickness: 0.17 },
+      { span: 1.7, lift: 0.02, le: -7.8, te: -9.55, thickness: 0.1 },
+      { span: 2.7, lift: 0.04, le: -8.65, te: -9.5, thickness: 0.04 },
+    ];
+    addPanel(
+      surface,
+      stations.map((station) => ({ ...station, span: station.span * side })),
+      MAT.body,
+      (point) => point,
+    );
+    if (hero) {
+      surface.decal([side * 1.7, 0.1, -8.6], 0.03, 1.3, [0, 1, 0], MAT.panel, side * 1.05);
+    }
+  }
+
+  /* --- twin outward-canted all-moving fins ------------------------------ */
+  {
+    const cant = (24 * Math.PI) / 180;
+    for (const side of [-1, 1]) {
+      const stations: PanelStation[] = [
+        { span: 0, lift: 0, le: -5.1, te: -10.0, thickness: 0.22 },
+        { span: 1.3, lift: 0, le: -6.2, te: -10.05, thickness: 0.13 },
+        { span: 2.7, lift: 0, le: -7.9, te: -9.9, thickness: 0.06 },
+      ];
+      const kept = hero ? stations : [stations[0], stations[2]];
+      addPanel(surface, kept, MAT.body, (point) => {
+        const height = point[0];
+        const thickness = point[1];
+        const lateral = thickness * Math.cos(cant) + height * Math.sin(cant);
+        const vertical = thickness * Math.sin(cant) + height * Math.cos(cant);
+        return [side * (0.98 + lateral), 0.56 + vertical, point[2]];
+      });
+    }
+    if (hero) {
+      // Fin root fairings where the fins meet the engine nacelles.
+      for (const side of [-1, 1]) {
+        surface.decal([side * 1.16, 0.68, -7.4], 0.16, 2.8, [1, 0, 0], MAT.panel);
+      }
+    }
+  }
+
+  /* --- forward-set canopy ------------------------------------------------ */
+  const canopyStations: Array<{ z: number; width: number; base: number; top: number }> = hero
+    ? [
+        { z: 8.18, width: 0.06, base: 0.42, top: 0.5 },
+        { z: 7.92, width: 0.22, base: 0.44, top: 0.86 },
+        { z: 7.55, width: 0.38, base: 0.5, top: 1.12 },
+        { z: 7.05, width: 0.47, base: 0.53, top: 1.24 },
+        { z: 6.55, width: 0.5, base: 0.56, top: 1.27 },
+        { z: 6.15, width: 0.44, base: 0.58, top: 1.16 },
+        { z: 5.75, width: 0.3, base: 0.6, top: 0.98 },
+      ]
+    : [
+        { z: 8.18, width: 0.06, base: 0.42, top: 0.5 },
+        { z: 7.55, width: 0.38, base: 0.5, top: 1.12 },
+        { z: 6.55, width: 0.5, base: 0.56, top: 1.27 },
+        { z: 5.75, width: 0.3, base: 0.6, top: 0.98 },
+      ];
+  surface.loft(
+    canopyStations.map((station) =>
+      bubbleRing(station.z, station.width, station.base, station.top),
+    ),
+    MAT.glass,
+    { vScale: 0.9 },
+  );
+  // Dorsal fairing blending the canopy spine into the wingroot deck.
+  surface.loft(
+    [
+      bubbleRing(5.75, 0.3, 0.6, 0.98),
+      bubbleRing(5.15, 0.23, 0.6, 0.9),
+      bubbleRing(4.35, 0.14, 0.6, 0.83),
+      bubbleRing(3.45, 0.06, 0.6, 0.79),
+    ],
+    MAT.body,
+    { vScale: 0.5 },
+  );
+  if (hero) {
+    // Canopy sill rails, windscreen bow and the canopy frame arch.
+    for (const side of [-1, 1]) {
+      surface.quad(
+        [side * 0.5, 0.56, 8.0],
+        [side * 0.5, 0.58, 5.85],
+        [side * 0.53, 0.63, 5.85],
+        [side * 0.53, 0.61, 8.0],
+        [side, 0.2, 0],
+        [[0, 0], [0, 1], [1, 1], [1, 0]],
+        MAT.panel,
+      );
+    }
+    surface.quad(
+      [-0.2, 0.58, 8.06],
+      [0.2, 0.58, 8.06],
+      [0.15, 0.88, 7.88],
+      [-0.15, 0.88, 7.88],
+      [0, 0.5, 1],
+      [[0, 0], [1, 0], [1, 1], [0, 1]],
+      MAT.panel,
+    );
+    surface.quad(
+      [-0.44, 0.98, 6.72],
+      [0.44, 0.98, 6.72],
+      [0.44, 0.93, 6.6],
+      [-0.44, 0.93, 6.6],
+      [0, 1, 0.2],
+      [[0, 0], [1, 0], [1, 1], [0, 1]],
+      MAT.panel,
+    );
+  }
+
+  /* --- caret side intakes with dark throats ----------------------------- */
+  {
+    const ring = (
+      side: number,
+      z: number,
+      inner: number,
+      outer: number,
+      top: number,
+      bottom: number,
+    ): V3[] => [
+      [side * inner, top, z],
+      [side * (outer - 0.2), top, z - 0.05],
+      [side * outer, top - (top - bottom) * 0.35, z - 0.16],
+      [side * outer, bottom, z - 0.16],
+      [side * inner, bottom, z - 0.04],
+    ];
+    for (const side of [-1, 1] as const) {
+      const rings = hero
+        ? [
+            ring(side, 5.75, 0.8, 1.5, 0.12, -0.66),
+            ring(side, 5.1, 0.84, 1.7, 0.16, -0.78),
+            ring(side, 3.6, 0.9, 1.78, 0.12, -0.82),
+            ring(side, 1.6, 0.94, 1.72, 0.08, -0.8),
+            ring(side, -0.6, 0.98, 1.5, 0.04, -0.72),
+            ring(side, -2.2, 1.0, 1.24, 0.0, -0.64),
+          ]
+        : mid
+          ? [
+              ring(side, 5.75, 0.8, 1.5, 0.12, -0.66),
+              ring(side, 5.1, 0.84, 1.7, 0.16, -0.78),
+              ring(side, 1.6, 0.94, 1.72, 0.08, -0.8),
+              ring(side, -2.2, 1.0, 1.24, 0.0, -0.64),
+            ]
+          : [
+              ring(side, 5.75, 0.8, 1.5, 0.12, -0.66),
+              ring(side, 1.6, 0.94, 1.72, 0.08, -0.8),
+              ring(side, -2.2, 1.0, 1.24, 0.0, -0.64),
+            ];
+      surface.loft(rings, MAT.body, { capEnd: true, vScale: 0.5 });
+      // Recessed inlet throat and the diverter slot ahead of the lip.
+      surface.quad(
+        [side * 0.82, 0.1, 5.72],
+        [side * 1.44, 0.1, 5.72],
+        [side * 1.44, -0.64, 5.72],
+        [side * 0.82, -0.64, 5.72],
+        [0, 0, 1],
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        MAT.cavity,
+      );
+      if (hero) {
+        surface.decal([side * 1.5, -0.2, 4.4], 0.03, 1.6, [side, 0, 0], MAT.panel);
+        surface.decal([side * 0.96, -0.3, 3.2], 0.035, 2.6, [side, 0, 0], MAT.panel);
+      }
+    }
+  }
+
+  /* --- twin engine nacelles and nozzles --------------------------------- */
+  for (const side of [-1, 1] as const) {
+    const centreX = side * 0.86;
+    const centreY = -0.04;
+    const points = hero ? 16 : 10;
+    const ring = (z: number, radius: number): V3[] => {
+      const ringPoints: V3[] = [];
+      for (let index = 0; index < points; index += 1) {
+        const angle = (index / points) * Math.PI * 2;
+        ringPoints.push([
+          centreX + Math.cos(angle) * radius,
+          centreY + Math.sin(angle) * radius,
+          z,
+        ]);
+      }
+      return ringPoints;
+    };
+    const rings = hero
+      ? [ring(-2.6, 0.42), ring(-5.2, 0.5), ring(-8.2, 0.52), ring(-9.85, 0.5)]
+      : [ring(-2.6, 0.44), ring(-9.85, 0.5)];
+    surface.loft(rings, MAT.body, { vScale: 0.5 });
+    // Nozzle shroud and the receding exhaust interior.
+    surface.loft([ring(-9.85, 0.5), ring(-10.08, 0.45), ring(-10.2, 0.41)], MAT.metal, {
+      vScale: 0.5,
+    });
+    surface.loft([ring(-10.2, 0.39), ring(-9.72, 0.22)], MAT.cavity, {
+      capStart: true,
+      capEnd: true,
+    });
+    if (hero) {
+      // Nozzle petal divisions around each exhaust.
+      for (let index = 0; index < 12; index += 1) {
+        const angle = ((index + 0.5) / 12) * Math.PI * 2;
+        const x = Math.cos(angle);
+        const y = Math.sin(angle);
+        surface.quad(
+          [centreX + x * 0.4, centreY + y * 0.4, -9.9],
+          [centreX + x * 0.44, centreY + y * 0.44, -9.9],
+          [centreX + x * 0.42, centreY + y * 0.42, -10.16],
+          [centreX + x * 0.38, centreY + y * 0.38, -10.16],
+          norm([x, y, 0]),
+          [[0, 0], [1, 0], [1, 1], [0, 1]],
+          MAT.panel,
+        );
+      }
+    }
+  }
+
+  /* --- small ventral strakes -------------------------------------------- */
+  for (const side of [-1, 1]) {
+    const stations: PanelStation[] = [
+      { span: 0.62, lift: -0.52, le: -5.2, te: -8.4, thickness: 0.1 },
+      { span: 0.96, lift: -0.86, le: -6.4, te: -8.5, thickness: 0.04 },
+    ];
+    addPanel(
+      surface,
+      stations.map((station) => ({ ...station, span: station.span * side })),
+      MAT.panel,
+      (point) => point,
+    );
+  }
+
+  /* --- wingtip missile rails -------------------------------------------- */
+  if (hero || mid) {
+    for (const side of [-1, 1] as const) {
+      const rail = (z: number, radius: number): V3[] => [
+        [side * 6.7 - radius, -0.13 - radius, z],
+        [side * 6.7 + radius, -0.13 - radius, z],
+        [side * 6.7 + radius, -0.13 + radius, z],
+        [side * 6.7 - radius, -0.13 + radius, z],
+      ];
+      const rings = hero
+        ? [rail(-2.6, 0.035), rail(-2.9, 0.06), rail(-4.6, 0.06), rail(-4.9, 0.03)]
+        : [rail(-2.6, 0.035), rail(-4.9, 0.03)];
+      surface.loft(rings, MAT.panel, { capStart: true, capEnd: true });
+    }
+  }
+
+  /* --- nose probe and AoA vanes ----------------------------------------- */
+  if (hero) {
+    surface.loft(
+      [
+        [[0, 0.06, 10.15], [0.016, 0.06, 10.15], [0.016, 0.09, 10.15], [0, 0.09, 10.15]],
+        [[0, 0.068, 10.62], [0.005, 0.068, 10.62], [0.005, 0.078, 10.62], [0, 0.078, 10.62]],
+      ],
+      MAT.metal,
+    );
+    for (const side of [-1, 1]) {
+      surface.quad(
+        [side * 0.3, -0.09, 8.9],
+        [side * 0.35, -0.09, 8.85],
+        [side * 0.35, -0.07, 8.72],
+        [side * 0.3, -0.07, 8.77],
+        [side * 0.4, 0, 0.6],
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        MAT.metal,
+      );
+    }
+  }
+
+  return surface.build();
+};
+
 const buildPanelTexture = (seed: number, fine = false): Texture | null => {
   if (typeof document === 'undefined') return null;
   const size = 512;
@@ -2163,7 +2557,9 @@ export const aircraftModel = (assetId: string): AircraftModel | null => {
           ? buildF15
           : asset.shape === 'su35'
             ? buildSu35
-            : buildF35;
+            : asset.shape === 'j20'
+              ? buildJ20
+              : buildF35;
   const lods: AircraftLodModel[] = ([0, 1, 2] as const).map((detail) => {
     const geometry = build(detail);
     geometry.applyMatrix4(transform);
